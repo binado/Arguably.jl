@@ -1,6 +1,6 @@
 name = "Chave"
 uuid = "5390b3fb-a76d-4048-847d-bdf1a10c8655"
-version = "0.1.0"
+version = "0.2.0"
 
 [compat]
 julia = "1.11"
