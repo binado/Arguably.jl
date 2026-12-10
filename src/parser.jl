@@ -1,8 +1,20 @@
+"""
+    Chave.CLIError(message)
+
+Exception thrown by [`Chave.parse`](@ref) when command-line arguments are invalid.
+"""
 struct CLIError <: Exception
     message::String
 end
 Base.showerror(io::IO, err::CLIError) = print(io, err.message)
 
+"""
+    Chave.HelpRequested(text)
+
+Exception thrown by [`Chave.parse`](@ref) when `-h` or `--help` is requested
+(or when a subcommand group is invoked with no arguments). `text` holds the
+rendered help message.
+"""
 struct HelpRequested <: Exception
     text::String
 end
@@ -11,14 +23,14 @@ Base.showerror(io::IO, err::HelpRequested) = print(io, err.text)
 _option_name(field::Symbol) = "--" * replace(string(field), '_' => '-')
 
 """
-    parse_value(T, text)
+    Chave.parse_value(T, text)
 
-Convert one argument to type T. Extend for your own types when the default
-Base.parse fallback is not suitable.
+Convert one argument to type `T`. Extend for your own types when the default
+`Base.parse` fallback is not suitable.
 """
 parse_value(::Type{String}, text::AbstractString) = String(text)
 parse_value(::Type{Symbol}, text::AbstractString) = Symbol(text)
-parse_value(::Type{T}, text::AbstractString) where {T} = parse(T, text)
+parse_value(::Type{T}, text::AbstractString) where {T} = Base.parse(T, text)
 
 function _convert_argument(T, text, label)
     try
@@ -31,13 +43,13 @@ function _convert_argument(T, text, label)
 end
 
 """
-    parse_cli(T, argv; program=Chave._kebab_case(nameof(T)))
+    Chave.parse(T, argv=ARGS; program=Chave._kebab_case(nameof(T)))
 
 Return a typed command without printing, exiting, or running it.
 Accepts a `@command` struct type or a `@subcommands` group type.
-Throw a CLIError on invalid input or HelpRequested for --help.
+Throw a [`Chave.CLIError`](@ref) on invalid input or [`Chave.HelpRequested`](@ref) for `--help`.
 """
-function parse_cli(::Type{T}, argv; program = _kebab_case(nameof(T))) where {T}
+function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
     group = subcommands(T)
     isnothing(group) || return _parse_subcommands(T, group, argv, program)
     return _parse_command(T, argv, program)
@@ -46,12 +58,12 @@ end
 function _parse_subcommands(::Type{T}, group, argv, program) where {T}
     args = collect(argv)
     if isempty(args) || first(args) in ("-h", "--help")
-        throw(HelpRequested(cli_help(T; program)))
+        throw(HelpRequested(help(T; program)))
     end
     name = first(args)
     for (subname, command) in group
         if subname == name
-            return parse_cli(command, @view(args[2:end]); program = "$program $subname")
+            return parse(command, @view(args[2:end]); program = "$program $subname")
         end
     end
     throw(CLIError("unknown command $(repr(name))"))
@@ -77,7 +89,7 @@ function _parse_command(::Type{T}, argv, program) where {T}
         if !stop_options && arg == "--"
             stop_options = true
         elseif !stop_options && arg in ("-h", "--help")
-            throw(HelpRequested(cli_help(T; program)))
+            throw(HelpRequested(help(T; program)))
         elseif !stop_options && startswith(arg, "--")
             pieces = split(arg, '='; limit = 2)
             name = first(pieces)

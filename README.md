@@ -43,14 +43,14 @@ end
 "Manage local checkouts."
 @subcommands Checkout Sync Status
 
-cmd = parse_cli(Checkout, ["sync", ".", "--push"])
+cmd = Chave.parse(Checkout, ["sync", ".", "--push"])
 @assert cmd isa Sync && cmd.push
 
 handle(cmd::Sync) = println("sync ", cmd.path)
 handle(cmd::Status) = println("status ", cmd.path)
 
 function (@main)(args)
-    return cli_main(handle, Checkout, args)
+    return Chave.main(handle, Checkout, args)
 end
 ```
 
@@ -66,13 +66,16 @@ part of the API.
 - Use `@subcommands Group Cmd1 Cmd2 ...` to group independent `@command` structs
   behind one nominal type in help order. Subcommand names default to kebab-case
   from each type name; pass `"alias" => Cmd` to override one.
-- Use `parse_cli(Type, argv)` and `cli_help(Type)` on either a single `@command`
-  or a `@subcommands` group. Parsing itself never prints, exits, or runs handlers.
-- Use `cli_main(handle, Type, args)` inside `function (@main)(args)` for script
-  or `julia -m PackageName` entry points (Julia 1.11+). `cli_main` checks with
-  `hasmethod` that `handle` covers every registered command before parsing, and
-  returns `0` on success/help or `2` on parse errors. Avoid naming your handler
-  `run` to keep `Base.run` unshadowed.
+- Use `Chave.parse(Type, argv)` and `Chave.help(Type)` for fine-grained control
+  over either a single `@command` or a `@subcommands` group. Parsing itself
+  never prints, exits, or runs handlers; it throws `Chave.CLIError` or
+  `Chave.HelpRequested`.
+- Use `Chave.main(handle, Type, args)` (or `Chave.main(Type, args) do cmd ... end`)
+  inside `function (@main)(args)` for script or `julia -m PackageName` entry
+  points (Julia 1.11+). `Chave.main` checks with `hasmethod` that `handle`
+  covers every registered command before parsing, and returns `0` on
+  success/help or `2` on parse errors. Avoid naming your handler `run` to keep
+  `Base.run` unshadowed.
 - Extend `Chave.parse_value` for domain-specific types. The default
   conversion uses `Base.parse` plus specializations for `String` and `Symbol`.
 

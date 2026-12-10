@@ -8,11 +8,11 @@ function _summary(T)
 end
 
 """
-    cli_help(T; program=Chave._kebab_case(nameof(T)))
+    Chave.help(T; program=Chave._kebab_case(nameof(T)))
 
-Return text suitable for --help for a `@command` or `@subcommands` type.
+Return text suitable for `--help` for a `@command` or `@subcommands` type.
 """
-function cli_help(::Type{T}; program = _kebab_case(nameof(T))) where {T}
+function help(::Type{T}; program = _kebab_case(nameof(T))) where {T}
     group = subcommands(T)
     isnothing(group) || return _group_help(T, group, program)
     return _command_help(T, program)
@@ -86,16 +86,16 @@ function _check_handler(handler, ::Type{T}) where {T}
 end
 
 """
-    cli_main(handler, command, argv=ARGS; program=Chave._kebab_case(nameof(command)), out=stdout, err=stderr)
+    Chave.main(handler, command, argv=ARGS; program=Chave._kebab_case(nameof(command)), out=stdout, err=stderr)
 
 Parse and run a `@command` type or a `@subcommands` group type.
 Verify that `handler` covers every registered command type before parsing.
-Return 0 on success/help and 2 for a parsing error. Handler errors propagate.
+Return `0` on success/help and `2` for a parsing error. Handler errors propagate.
 """
-function cli_main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr) where {T}
+function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr) where {T}
     _check_handler(handler, T)
     parsed = try
-        parse_cli(T, argv; program)
+        parse(T, argv; program)
     catch exc
         if exc isa HelpRequested
             print(out, exc.text)

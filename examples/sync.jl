@@ -23,5 +23,5 @@ handle(cmd::Sync) = println("path=", cmd.path, " retries=", cmd.retries, " push=
 handle(cmd::Status) = println("path=", cmd.path)
 
 function (@main)(args)
-    return cli_main(handle, Checkout, args)
+    return Chave.main(handle, Checkout, args)
 end

@@ -1,6 +1,7 @@
 module Chave
 
-export @command, @subcommands, cli_help, cli_main, parse_cli, parse_value
+export @command, @subcommands
+public CLIError, HelpRequested, help, main, parse, parse_value
 
 include("schema.jl")
 include("parser.jl")
