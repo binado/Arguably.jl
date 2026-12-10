@@ -1,6 +1,6 @@
-# Chave.jl
+# Arguably.jl
 
-[![CI](https://github.com/binado/Chave.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/binado/Chave.jl/actions/workflows/CI.yml)
+[![CI](https://github.com/binado/Arguably.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/binado/Arguably.jl/actions/workflows/CI.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![code style: runic](https://img.shields.io/badge/code_style-%E1%9A%B1%E1%9A%A2%E1%9A%BE%E1%9B%81%E1%9A%B2-black)](https://github.com/fredrikekre/Runic.jl)
 
@@ -18,13 +18,13 @@ julia --project=. examples/sync.jl sync --help
 julia --project=. examples/sync.jl sync . --retries=2 --push
 ```
 
-From another local project, use Pkg.develop(path="/path/to/Chave.jl").
+From another local project, use Pkg.develop(path="/path/to/Arguably.jl").
 The package is not registered.
 
 ## Usage
 
 ```julia
-using Chave
+using Arguably
 
 "Sync a local checkout with its remote."
 @command struct Sync
@@ -47,14 +47,14 @@ end
 "Manage local checkouts."
 @subcommands Checkout Sync Status
 
-cmd = Chave.parse(Checkout, ["sync", ".", "--push"])
+cmd = Arguably.parse(Checkout, ["sync", ".", "--push"])
 @assert cmd isa Sync && cmd.push
 
 handle(cmd::Sync) = println("sync ", cmd.path)
 handle(cmd::Status) = println("status ", cmd.path)
 
 function (@main)(args)
-    return Chave.main(handle, Checkout, args)
+    return Arguably.main(handle, Checkout, args)
 end
 ```
 
@@ -72,19 +72,19 @@ part of the API.
   from each type name; pass `"alias" => Cmd` to override one. The group only
   identifies the set: commands do not subtype it, and parsing returns the command
   itself.
-- Use `Chave.parse(Type, argv)` and `Chave.help(Type)` for fine-grained control
+- Use `Arguably.parse(Type, argv)` and `Arguably.help(Type)` for fine-grained control
   over either a single `@command` or a `@subcommands` group. Parsing itself
-  never prints, exits, or runs handlers; it throws `Chave.CLIError` or
-  `Chave.HelpRequested`.
-- Use `Chave.main(handle, Type, args)` (or `Chave.main(Type, args) do cmd ... end`)
+  never prints, exits, or runs handlers; it throws `Arguably.CLIError` or
+  `Arguably.HelpRequested`.
+- Use `Arguably.main(handle, Type, args)` (or `Arguably.main(Type, args) do cmd ... end`)
   inside `function (@main)(args)` for script entry points (Julia 1.11+) or
-  `julia -m PackageName` (Julia 1.12+). `Chave.main` checks with `hasmethod` that `handle`
+  `julia -m PackageName` (Julia 1.12+). `Arguably.main` checks with `hasmethod` that `handle`
   covers every registered command before parsing. It returns `0` for help and `2`
   for parse errors, naming the command that failed. An integer returned by
   `handle` becomes the exit status; other values, including `Bool`, give `0`. End
   with `return nothing` after calls such as `write` that yield a count. Avoid naming your handler `run` to keep
   `Base.run` unshadowed.
-- Extend `Chave.parse_value` for domain-specific types. The default
+- Extend `Arguably.parse_value` for domain-specific types. The default
   conversion uses `Base.parse` plus specializations for `String` and `Symbol`.
 
 The macro, parser and launcher are separate so a function/docstring frontend

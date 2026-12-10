@@ -1,4 +1,4 @@
-using Chave
+using Arguably
 
 "Sync a local checkout with its remote."
 @command struct Sync
@@ -23,5 +23,5 @@ handle(cmd::Sync) = println("path=", cmd.path, " retries=", cmd.retries, " push=
 handle(cmd::Status) = println("path=", cmd.path)
 
 function (@main)(args)
-    return Chave.main(handle, Checkout, args)
+    return Arguably.main(handle, Checkout, args)
 end
