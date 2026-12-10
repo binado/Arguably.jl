@@ -7,6 +7,10 @@ end
 
 command_spec(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
 subcommands(::Type{T}) where {T} = nothing
+_is_command(value) = false
+
+# `\z` rather than `$`, which would also match before a trailing newline.
+const _NAME_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9-]*\z"
 
 function _kebab_case(name::Symbol)
     s = replace(string(name), '_' => '-')
@@ -17,13 +21,20 @@ end
 
 function _subcommand_entry(::Type{T}) where {T}
     command_spec(T)
-    return _kebab_case(nameof(T)) => T
+    subname = _kebab_case(nameof(T))
+    occursin(_NAME_PATTERN, subname) || throw(
+        ArgumentError(
+            "invalid subcommand name $(repr(subname)) derived from $(nameof(T)); " *
+                "pass \"name\" => $(nameof(T)) to choose one"
+        )
+    )
+    return subname => T
 end
 
 function _subcommand_entry(name::AbstractString, ::Type{T}) where {T}
     command_spec(T)
     subname = String(name)
-    occursin(r"^[a-zA-Z0-9][a-zA-Z0-9-]*$", subname) ||
+    occursin(_NAME_PATTERN, subname) ||
         throw(ArgumentError("invalid subcommand name: $(repr(subname))"))
     return subname => T
 end
@@ -40,6 +51,17 @@ function _build_subcommands(entries::Pair{String, DataType}...)
         push!(seen, name)
     end
     return entries
+end
+
+# Declaring a group over an existing binding would silently replace it, for example
+# when the group name is left out of `@subcommands Sync Status`.
+# Other names that are only visible through `using`, such as `Base.Text`, are allowed.
+function _check_group_name(mod::Module, name::Symbol)
+    isdefined(mod, name) || return nothing
+    value = getglobal(mod, name)
+    value isa Type && !isnothing(subcommands(value)) && return nothing
+    _is_command(value) || name in names(mod; all = true) || return nothing
+    throw(ArgumentError("$name is already defined; @subcommands needs a new name for the group"))
 end
 
 """
@@ -102,7 +124,7 @@ macro command(definition)
             throw(ArgumentError("positional defaults are not supported"))
         if kind !== :positional
             spelling = replace(string(field_name), '_' => '-')
-            occursin(r"^[a-zA-Z0-9][a-zA-Z0-9-]*$", spelling) ||
+            occursin(_NAME_PATTERN, spelling) ||
                 throw(ArgumentError("invalid option name: $field_name"))
             spellings = kind === :flag ? ("--$spelling", "--no-$spelling") : ("--$spelling",)
             for option in spellings
@@ -131,10 +153,12 @@ macro command(definition)
     isempty(description) || throw(ArgumentError("unused field description"))
     new_struct = Expr(:struct, definition.args[1], name, fields)
     spec_fn = GlobalRef(@__MODULE__, :command_spec)
+    is_command_fn = GlobalRef(@__MODULE__, :_is_command)
     return esc(
         quote
             Base.@__doc__ $new_struct
             $spec_fn(::Type{$name}) = $specs
+            $is_command_fn(::Type{$name}) = true
         end
     )
 end
@@ -145,7 +169,10 @@ end
 
 Declare a nominal subcommand group referencing existing `@command` structs in
 help order. Default subcommand names are derived in kebab-case from each type
-name; pass `"name" => Type` to override one.
+name; pass `"name" => Type` to override one. Names must consist of ASCII letters,
+digits and hyphens, and start with a letter or digit.
+
+`Group` must be a new name or an existing group.
 
 A string immediately above `@subcommands` becomes the group's CLI help summary.
 """
@@ -161,11 +188,13 @@ macro subcommands(name, commands...)
             push!(entries, :($entry_fn($item)))
         end
     end
+    check_fn = GlobalRef(@__MODULE__, :_check_group_name)
     build_fn = GlobalRef(@__MODULE__, :_build_subcommands)
     subcommands_fn = GlobalRef(@__MODULE__, :subcommands)
     specs = gensym(:subcommands)
     return esc(
         quote
+            $check_fn($__module__, $(QuoteNode(name)))
             $build_fn($(entries...))
             Base.@__doc__ abstract type $name end
             let $specs = $build_fn($(entries...))

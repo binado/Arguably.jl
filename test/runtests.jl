@@ -54,6 +54,15 @@ struct NotACommand
     x::Int
 end
 
+@command struct _Hidden end
+
+module ImportedCommands
+    using Chave
+    export Imported
+    @command struct Imported end
+end
+using .ImportedCommands
+
 incomplete_handler(::Inspect) = :ok
 
 complete_handler(cmd::Inspect) = (:inspect, cmd.catalog)
@@ -147,6 +156,22 @@ end
     @test_throws ArgumentError @eval @subcommands BadDuplicate Inspect "inspect" => Required
     @test_throws ArgumentError @eval @subcommands BadName "--help" => Inspect
     @test_throws LoadError @eval @subcommands BadEmpty
+    @test !isdefined(@__MODULE__, :BadDuplicate)
+
+    @test_throws ArgumentError @eval @subcommands BadNewline "inspect\n" => Inspect
+    @test_throws ArgumentError @eval @subcommands BadDerived _Hidden
+    @eval @subcommands RenamedTool "hidden" => _Hidden
+
+    # A forgotten group name must not replace the first command.
+    @test_throws ArgumentError @eval @subcommands Inspect ExportCatalog
+    @test Chave.parse(Inspect, ["a", "1"]) isa Inspect
+    @test_throws ArgumentError @eval @subcommands DEFAULT_COUNT Inspect
+    @test_throws ArgumentError @eval @subcommands Imported Inspect
+    # A name that `Base` merely exports is still free to use.
+    @eval @subcommands Text Inspect
+    @test Chave.parse(Text, ["inspect", "a", "1"]) isa Inspect
+    # An existing group can be declared again, as when reloading a script.
+    @test isnothing(Chave._check_group_name(@__MODULE__, :CatalogTool))
 end
 
 @testset "Launcher" begin
@@ -161,11 +186,20 @@ end
     @test occursin("Inspect a simulated catalog.", help_text)
     @test isempty(received)
 
+    @test Chave.main(handler, CatalogTool, ["-h"]; program = "tool", out, err) == 0
+    @test occursin("Usage: tool <command> [arguments]", String(take!(out)))
+    @test isempty(take!(err))
+
     @test Chave.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err) == 0
     @test occursin("Usage: tool inspect", String(take!(out)))
 
     @test Chave.main(handler, CatalogTool, ["missing"]; program = "tool", out, err) == 2
     @test occursin("tool: unknown command", String(take!(err)))
+
+    @test Chave.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
+    @test occursin("missing required argument catalog", String(take!(err)))
+    @test isempty(take!(out))
+    @test isempty(received)
 
     @test Chave.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err) == 0
     @test only(received) isa Inspect
@@ -183,6 +217,12 @@ end
     @test_throws ArgumentError Chave.main(incomplete_handler, ExportCatalog, String[]; out, err)
     @test_throws ArgumentError Chave.main(handler, NotACommand, String[]; out, err)
     @test_throws ErrorException Chave.main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    # Parser exception types raised by a handler are not parse failures.
+    for exception in (Chave.CLIError("from handler"), Chave.HelpRequested("from handler"))
+        @test_throws typeof(exception) Chave.main(Inspect, ["a", "1"]; out, err) do _
+            throw(exception)
+        end
+    end
 end
 
 @testset "Example entry point" begin
