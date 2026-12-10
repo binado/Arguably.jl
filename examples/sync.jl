@@ -1,4 +1,4 @@
-using StructCLI
+using Chave
 
 "Sync a local checkout with its remote."
 @command struct Sync

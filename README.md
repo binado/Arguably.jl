@@ -1,4 +1,4 @@
-# StructCLI.jl
+# Chave.jl
 
 A small, dependency-free prototype for deriving Julia command-line parsers
 from typed structs. Field descriptions become help text without reading the
@@ -12,12 +12,12 @@ Julia 1.10 or later:
     julia --project=. examples/sync.jl sync --help
     julia --project=. examples/sync.jl sync . --retries=2 --push
 
-From another local project, use Pkg.develop(path="/path/to/StructCLI.jl").
+From another local project, use Pkg.develop(path="/path/to/Chave.jl").
 The package is not registered.
 
 ## Usage
 
-    using StructCLI
+    using Chave
 
     "Sync a local checkout with its remote."
     @command struct Sync
@@ -46,7 +46,7 @@ are their descriptions. Ordinary comments are not part of the API.
   program="tool") for a standalone entry point. Pass a named tuple of command
   types instead of a single type for one level of subcommands. The executable
   can call exit on the returned status; parsing itself never exits.
-- Extend StructCLI.parse_value for domain-specific types. The default
+- Extend Chave.parse_value for domain-specific types. The default
   conversion uses Base.parse plus specializations for String and Symbol.
 
 The macro, parser and launcher are separate so a function/docstring frontend

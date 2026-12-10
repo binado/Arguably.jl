@@ -1,4 +1,4 @@
-using StructCLI
+using Chave
 using Test
 
 const DEFAULT_COUNT = 3
@@ -28,7 +28,7 @@ end
 struct Key
     text::String
 end
-StructCLI.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
+Chave.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
 
 @command struct Custom
     @positional key::Key
@@ -60,14 +60,14 @@ end
     @test occursin("Catalog identifier.", help)
     @test occursin("Number of attempts.", help)
     @test !occursin("No documentation found", cli_help(Required))
-    @test_throws StructCLI.HelpRequested parse_cli(Inspect, ["--help"])
+    @test_throws Chave.HelpRequested parse_cli(Inspect, ["--help"])
     for argv in (
             ["--unknown"], ["--retries", "--verbose"], ["--retries=wat", "a", "1"],
             ["--verbose", "--verbose", "a", "1"], ["--verbose=false", "a", "1"], ["a", "1", "extra"],
         )
-        @test_throws StructCLI.CLIError parse_cli(Inspect, argv)
+        @test_throws Chave.CLIError parse_cli(Inspect, argv)
     end
-    @test_throws StructCLI.CLIError parse_cli(Required, String[])
+    @test_throws Chave.CLIError parse_cli(Required, String[])
 end
 
 @testset "Launcher" begin
