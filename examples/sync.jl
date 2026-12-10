@@ -16,7 +16,12 @@ end
     @positional path::String
 end
 
-describe(cmd::Sync) = println("path=", cmd.path, " retries=", cmd.retries, " push=", cmd.push)
-describe(cmd::Status) = println("path=", cmd.path)
+"Manage local checkouts."
+@subcommands Checkout Sync Status
 
-exit(cli_main(describe, (sync = Sync, status = Status); program = "checkout"))
+handle(cmd::Sync) = println("path=", cmd.path, " retries=", cmd.retries, " push=", cmd.push)
+handle(cmd::Status) = println("path=", cmd.path)
+
+function (@main)(args)
+    return cli_main(handle, Checkout, args)
+end

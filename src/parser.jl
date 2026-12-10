@@ -31,12 +31,33 @@ function _convert_argument(T, text, label)
 end
 
 """
-    parse_cli(T, argv; program=lowercase(string(nameof(T))))
+    parse_cli(T, argv; program=Chave._kebab_case(nameof(T)))
 
 Return a typed command without printing, exiting, or running it.
+Accepts a `@command` struct type or a `@subcommands` group type.
 Throw a CLIError on invalid input or HelpRequested for --help.
 """
-function parse_cli(::Type{T}, argv; program = lowercase(string(nameof(T)))) where {T}
+function parse_cli(::Type{T}, argv; program = _kebab_case(nameof(T))) where {T}
+    group = subcommands(T)
+    isnothing(group) || return _parse_subcommands(T, group, argv, program)
+    return _parse_command(T, argv, program)
+end
+
+function _parse_subcommands(::Type{T}, group, argv, program) where {T}
+    args = collect(argv)
+    if isempty(args) || first(args) in ("-h", "--help")
+        throw(HelpRequested(cli_help(T; program)))
+    end
+    name = first(args)
+    for (subname, command) in group
+        if subname == name
+            return parse_cli(command, @view(args[2:end]); program = "$program $subname")
+        end
+    end
+    throw(CLIError("unknown command $(repr(name))"))
+end
+
+function _parse_command(::Type{T}, argv, program) where {T}
     specs = command_spec(T)
     positional = findall(spec -> spec.kind === :positional, specs)
     options = Dict{String, Tuple{Int, Bool}}()

@@ -6,6 +6,41 @@ struct ArgumentSpec
 end
 
 command_spec(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
+subcommands(::Type{T}) where {T} = nothing
+
+function _kebab_case(name::Symbol)
+    s = replace(string(name), '_' => '-')
+    s = replace(s, r"([A-Z]+)([A-Z][a-z])" => s"\1-\2")
+    s = replace(s, r"([a-z0-9])([A-Z])" => s"\1-\2")
+    return lowercase(s)
+end
+
+function _subcommand_entry(::Type{T}) where {T}
+    command_spec(T)
+    return _kebab_case(nameof(T)) => T
+end
+
+function _subcommand_entry(name::AbstractString, ::Type{T}) where {T}
+    command_spec(T)
+    subname = String(name)
+    occursin(r"^[a-zA-Z0-9][a-zA-Z0-9-]*$", subname) ||
+        throw(ArgumentError("invalid subcommand name: $(repr(subname))"))
+    return subname => T
+end
+
+_subcommand_entry(other) =
+    throw(ArgumentError("subcommand must be a @command type, got $(repr(other))"))
+_subcommand_entry(name, other) =
+    throw(ArgumentError("subcommand override must be a String => @command type pair"))
+
+function _build_subcommands(entries::Pair{String, DataType}...)
+    seen = Set{String}()
+    for (name, _) in entries
+        name in seen && throw(ArgumentError("duplicate subcommand: $name"))
+        push!(seen, name)
+    end
+    return entries
+end
 
 """
     @command struct Name ... end
@@ -100,6 +135,42 @@ macro command(definition)
         quote
             Base.@__doc__ $new_struct
             $spec_fn(::Type{$name}) = $specs
+        end
+    )
+end
+
+"""
+    @subcommands Group Cmd1 Cmd2 ...
+    @subcommands Group Cmd1 "alias" => Cmd2
+
+Declare a nominal subcommand group referencing existing `@command` structs in
+help order. Default subcommand names are derived in kebab-case from each type
+name; pass `"name" => Type` to override one.
+
+A string immediately above `@subcommands` becomes the group's CLI help summary.
+"""
+macro subcommands(name, commands...)
+    name isa Symbol || throw(ArgumentError("@subcommands requires a plain type name"))
+    isempty(commands) && throw(ArgumentError("@subcommands requires at least one command"))
+    entry_fn = GlobalRef(@__MODULE__, :_subcommand_entry)
+    entries = Any[]
+    for item in commands
+        if item isa Expr && item.head === :call && item.args[1] === :(=>) && length(item.args) == 3
+            push!(entries, :($entry_fn($(item.args[2]), $(item.args[3]))))
+        else
+            push!(entries, :($entry_fn($item)))
+        end
+    end
+    build_fn = GlobalRef(@__MODULE__, :_build_subcommands)
+    subcommands_fn = GlobalRef(@__MODULE__, :subcommands)
+    specs = gensym(:subcommands)
+    return esc(
+        quote
+            $build_fn($(entries...))
+            Base.@__doc__ abstract type $name end
+            let $specs = $build_fn($(entries...))
+                $subcommands_fn(::Type{$name}) = $specs
+            end
         end
     )
 end

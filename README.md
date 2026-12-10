@@ -6,7 +6,7 @@ original file at runtime.
 
 ## Try it
 
-Julia 1.10 or later:
+Julia 1.11 or later:
 
 ```bash
 julia --project=. examples/sync.jl --help
@@ -34,24 +34,47 @@ using Chave
     @flag push::Bool = false
 end
 
-cmd = parse_cli(Sync, [".", "--push"])
+"Show the checkout path."
+@command struct Status
+    "Path to inspect."
+    @positional path::String
+end
+
+"Manage local checkouts."
+@subcommands Checkout Sync Status
+
+cmd = parse_cli(Checkout, ["sync", ".", "--push"])
 @assert cmd isa Sync && cmd.push
+
+handle(cmd::Sync) = println("sync ", cmd.path)
+handle(cmd::Status) = println("status ", cmd.path)
+
+function (@main)(args)
+    return cli_main(handle, Checkout, args)
+end
 ```
 
-The string above the struct is the command summary; strings above marked fields
-are their descriptions. Ordinary comments are not part of the API.
+The string above a `@command` struct or `@subcommands` group is its summary;
+strings above marked fields are their descriptions. Ordinary comments are not
+part of the API.
 
-- Use @positional for required positional arguments in declaration order.
-- Use @option for --long-name value or --long-name=value. An option with no
+- Use `@positional` for required positional arguments in declaration order.
+- Use `@option` for `--long-name value` or `--long-name=value`. An option with no
   default is required. Field underscores become hyphens.
-- Use @flag for Boolean switches; --no-name explicitly disables one.
-- Use -- to stop option recognition. Short aliases other than -h are out of scope.
-- Use cli_help(Type; program="tool") to render help, or cli_main(handler, Type;
-  program="tool") for a standalone entry point. Pass a named tuple of command
-  types instead of a single type for one level of subcommands. The executable
-  can call exit on the returned status; parsing itself never exits.
-- Extend Chave.parse_value for domain-specific types. The default
-  conversion uses Base.parse plus specializations for String and Symbol.
+- Use `@flag` for Boolean switches; `--no-name` explicitly disables one.
+- Use `--` to stop option recognition. Short aliases other than `-h` are out of scope.
+- Use `@subcommands Group Cmd1 Cmd2 ...` to group independent `@command` structs
+  behind one nominal type in help order. Subcommand names default to kebab-case
+  from each type name; pass `"alias" => Cmd` to override one.
+- Use `parse_cli(Type, argv)` and `cli_help(Type)` on either a single `@command`
+  or a `@subcommands` group. Parsing itself never prints, exits, or runs handlers.
+- Use `cli_main(handle, Type, args)` inside `function (@main)(args)` for script
+  or `julia -m PackageName` entry points (Julia 1.11+). `cli_main` checks with
+  `hasmethod` that `handle` covers every registered command before parsing, and
+  returns `0` on success/help or `2` on parse errors. Avoid naming your handler
+  `run` to keep `Base.run` unshadowed.
+- Extend `Chave.parse_value` for domain-specific types. The default
+  conversion uses `Base.parse` plus specializations for `String` and `Symbol`.
 
 The macro, parser and launcher are separate so a function/docstring frontend
 can reuse the same parser. That frontend, nested commands, custom short

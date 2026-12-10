@@ -34,6 +34,34 @@ Chave.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
     @positional key::Key
 end
 
+"Export catalog data."
+@command struct ExportCatalog
+    @option output_file::String
+end
+
+@command struct HTTPServer
+    @option port::Int = 8080
+end
+
+"Manage simulated catalogs."
+@subcommands CatalogTool Inspect ExportCatalog
+
+@subcommands ReversedTool ExportCatalog Inspect
+@subcommands AliasedTool Inspect "export" => Required HTTPServer
+@subcommands SingleGroup Inspect
+
+struct NotACommand
+    x::Int
+end
+
+incomplete_handler(::Inspect) = :ok
+
+complete_handler(cmd::Inspect) = (:inspect, cmd.catalog)
+complete_handler(cmd::ExportCatalog) = (:export, cmd.output_file)
+
+throwing_handler(::Inspect) = error("boom")
+throwing_handler(::ExportCatalog) = :ok
+
 @testset "Typed results and defaults" begin
     parsed = parse_cli(Inspect, ["sample", "-1.25"])
     @test parsed isa Inspect
@@ -70,18 +98,103 @@ end
     @test_throws Chave.CLIError parse_cli(Required, String[])
 end
 
+@testset "Subcommands" begin
+    @test Chave.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
+    @test Chave.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)
+    @test Chave.subcommands(AliasedTool) == (
+        "inspect" => Inspect, "export" => Required, "http-server" => HTTPServer,
+    )
+    @test Chave.subcommands(SingleGroup) == ("inspect" => Inspect,)
+
+    parsed_inspect = parse_cli(CatalogTool, ["inspect", "sample", "2.5"])
+    @test parsed_inspect isa Inspect
+    @test parsed_inspect.catalog == "sample"
+
+    parsed_export = parse_cli(CatalogTool, ["export-catalog", "--output-file", "out.csv"])
+    @test parsed_export isa ExportCatalog
+    @test parsed_export.output_file == "out.csv"
+
+    parsed_alias = parse_cli(AliasedTool, ["export", "--output-file", "x"])
+    @test parsed_alias isa Required && parsed_alias.output_file == "x"
+    @test parse_cli(AliasedTool, ["http-server"]).port == 8080
+
+    help = cli_help(CatalogTool)
+    @test occursin("Usage: catalog-tool <command> [arguments]", help)
+    @test occursin("Manage simulated catalogs.", help)
+    @test occursin("Inspect a simulated catalog.", help)
+    @test occursin("Export catalog data.", help)
+    @test findfirst("  inspect  ", help) < findfirst("  export-catalog  ", help)
+
+    reversed_help = cli_help(ReversedTool)
+    @test findfirst("  export-catalog  ", reversed_help) < findfirst("  inspect  ", reversed_help)
+
+    @test_throws Chave.HelpRequested parse_cli(CatalogTool, String[])
+    @test_throws Chave.HelpRequested parse_cli(CatalogTool, ["--help"])
+    @test_throws Chave.HelpRequested parse_cli(CatalogTool, ["inspect", "-h"])
+    @test_throws Chave.CLIError parse_cli(CatalogTool, ["missing"])
+
+    @test_throws ArgumentError @eval @subcommands BadNotCommand NotACommand
+    @test_throws ArgumentError @eval @subcommands BadDuplicate Inspect "inspect" => Required
+    @test_throws ArgumentError @eval @subcommands BadName "--help" => Inspect
+    @test_throws LoadError @eval @subcommands BadEmpty
+end
+
 @testset "Launcher" begin
     out, err = IOBuffer(), IOBuffer()
     received = Any[]
     handler = Base.Fix1(push!, received)
-    commands = (inspect = Inspect, export_catalog = Required)
-    @test cli_main(handler, commands, ["--help"]; program = "tool", out, err) == 0
-    @test occursin("Inspect a simulated catalog.", String(take!(out)))
+
+    @test cli_main(handler, CatalogTool, ["--help"]; program = "tool", out, err) == 0
+    help_text = String(take!(out))
+    @test occursin("Usage: tool <command> [arguments]", help_text)
+    @test occursin("Manage simulated catalogs.", help_text)
+    @test occursin("Inspect a simulated catalog.", help_text)
     @test isempty(received)
-    @test cli_main(handler, commands, ["inspect", "-h"]; program = "tool", out, err) == 0
+
+    @test cli_main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err) == 0
     @test occursin("Usage: tool inspect", String(take!(out)))
-    @test cli_main(handler, commands, ["missing"]; program = "tool", out, err) == 2
-    @test occursin("unknown command", String(take!(err)))
-    @test cli_main(handler, commands, ["inspect", "a", "1"]; program = "tool", out, err) == 0
+
+    @test cli_main(handler, CatalogTool, ["missing"]; program = "tool", out, err) == 2
+    @test occursin("tool: unknown command", String(take!(err)))
+
+    @test cli_main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err) == 0
     @test only(received) isa Inspect
+
+    @test cli_main(complete_handler, CatalogTool, ["export-catalog", "--output-file=a"]; out, err) == 0
+
+    @test_throws ArgumentError cli_main(incomplete_handler, CatalogTool, ["--help"]; out, err)
+    @test_throws ArgumentError cli_main(incomplete_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    @test_throws ArgumentError cli_main(incomplete_handler, ExportCatalog, String[]; out, err)
+    @test_throws ArgumentError cli_main(handler, NotACommand, String[]; out, err)
+    @test_throws ErrorException cli_main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+end
+
+@testset "Example entry point" begin
+    example = joinpath(@__DIR__, "..", "examples", "sync.jl")
+    project = joinpath(@__DIR__, "..")
+
+    function run_example(args)
+        out, err = Pipe(), Pipe()
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $example $args`
+        proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
+        close(out.in)
+        close(err.in)
+        return (code = proc.exitcode, out = read(out, String), err = read(err, String))
+    end
+
+    res_help = run_example(["--help"])
+    @test res_help.code == 0
+    @test occursin("Usage: checkout <command> [arguments]", res_help.out)
+    @test occursin("Manage local checkouts.", res_help.out)
+    @test isempty(res_help.err)
+
+    res_sync = run_example(["sync", ".", "--retries=2", "--push"])
+    @test res_sync.code == 0
+    @test strip(res_sync.out) == "path=. retries=2 push=true"
+    @test isempty(res_sync.err)
+
+    res_err = run_example(["unknown"])
+    @test res_err.code == 2
+    @test isempty(res_err.out)
+    @test occursin("checkout: unknown command", res_err.err)
 end
