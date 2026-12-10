@@ -1,0 +1,101 @@
+struct CLIError <: Exception
+    message::String
+end
+Base.showerror(io::IO, err::CLIError) = print(io, err.message)
+
+struct HelpRequested <: Exception
+    text::String
+end
+Base.showerror(io::IO, err::HelpRequested) = print(io, err.text)
+
+_option_name(field::Symbol) = "--" * replace(string(field), '_' => '-')
+
+"""
+    parse_value(T, text)
+
+Convert one argument to type T. Extend for your own types when the default
+Base.parse fallback is not suitable.
+"""
+parse_value(::Type{String}, text::AbstractString) = String(text)
+parse_value(::Type{Symbol}, text::AbstractString) = Symbol(text)
+parse_value(::Type{T}, text::AbstractString) where {T} = parse(T, text)
+
+function _convert_argument(T, text, label)
+    try
+        return parse_value(T, text)
+    catch err
+        err isa Union{ArgumentError, DomainError, InexactError, OverflowError, MethodError} ||
+            rethrow()
+        throw(CLIError("invalid value $(repr(text)) for $label (expected $T)"))
+    end
+end
+
+"""
+    parse_cli(T, argv; program=lowercase(string(nameof(T))))
+
+Return a typed command without printing, exiting, or running it.
+Throw a CLIError on invalid input or HelpRequested for --help.
+"""
+function parse_cli(::Type{T}, argv; program = lowercase(string(nameof(T)))) where {T}
+    specs = command_spec(T)
+    positional = findall(spec -> spec.kind === :positional, specs)
+    options = Dict{String, Tuple{Int, Bool}}()
+    for (idx, spec) in pairs(specs)
+        spec.kind === :positional && continue
+        name = _option_name(spec.field)
+        options[name] = (idx, true)
+        spec.kind === :flag && (options["--no-" * name[3:end]] = (idx, false))
+    end
+    values = Vector{Any}(undef, length(specs))
+    args = collect(argv)
+    next_positional = 1
+    stop_options = false
+    i = 1
+    while i <= length(args)
+        arg = args[i]
+        if !stop_options && arg == "--"
+            stop_options = true
+        elseif !stop_options && arg in ("-h", "--help")
+            throw(HelpRequested(cli_help(T; program)))
+        elseif !stop_options && startswith(arg, "--")
+            pieces = split(arg, '='; limit = 2)
+            name = first(pieces)
+            idx, flag_value = get(options, name, (0, false))
+            idx != 0 || throw(CLIError("unknown option $name"))
+            !isassigned(values, idx) || throw(CLIError("option $name was given twice"))
+            if specs[idx].kind === :flag
+                length(pieces) == 1 || throw(CLIError("flag $name does not take a value"))
+                values[idx] = flag_value
+            else
+                value = if length(pieces) == 2
+                    last(pieces)
+                else
+                    i += 1
+                    if i > length(args) || startswith(args[i], "--") || args[i] == "-h"
+                        throw(CLIError("missing value for $name"))
+                    end
+                    args[i]
+                end
+                values[idx] = _convert_argument(fieldtype(T, idx), value, name)
+            end
+        else
+            if !stop_options && startswith(arg, '-') && arg != "-" && !occursin(r"^-(?:\d|\.\d)", arg)
+                throw(CLIError("unknown option $arg; use -- before a positional starting with -"))
+            end
+            next_positional <= length(positional) || throw(CLIError("unexpected argument $(repr(arg))"))
+            idx = positional[next_positional]
+            values[idx] = _convert_argument(fieldtype(T, idx), arg, string(specs[idx].field))
+            next_positional += 1
+        end
+        i += 1
+    end
+    for (idx, spec) in pairs(specs)
+        isassigned(values, idx) && continue
+        if isnothing(spec.default)
+            label = spec.kind === :positional ? string(spec.field) : _option_name(spec.field)
+            throw(CLIError("missing required argument $label"))
+        end
+        values[idx] = spec.default()
+    end
+    return T(values...)
+end

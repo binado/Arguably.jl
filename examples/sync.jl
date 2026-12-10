@@ -1,0 +1,22 @@
+using StructCLI
+
+"Sync a local checkout with its remote."
+@command struct Sync
+    "Path to the local checkout."
+    @positional path::String
+    "Maximum number of retries."
+    @option retries::Int = 3
+    "Enable push mode."
+    @flag push::Bool = false
+end
+
+"Show the checkout path."
+@command struct Status
+    "Path to inspect."
+    @positional path::String
+end
+
+describe(cmd::Sync) = println("path=", cmd.path, " retries=", cmd.retries, " push=", cmd.push)
+describe(cmd::Status) = println("path=", cmd.path)
+
+exit(cli_main(describe, (sync = Sync, status = Status); program = "checkout"))
