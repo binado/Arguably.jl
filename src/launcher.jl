@@ -1,11 +1,10 @@
 function _summary(T)
-    doc = Base.Docs.doc(T)
-    doc === nothing && return ""
-    # Julia supplies a generic fallback for an undocumented type.
-    isempty(Base.Docs.meta(parentmodule(T))) && return ""
-    binding = Base.Docs.Binding(parentmodule(T), nameof(T))
-    haskey(Base.Docs.meta(parentmodule(T)), binding) || return ""
-    return strip(sprint(show, MIME"text/plain"(), doc))
+    owner = parentmodule(T)
+    binding = Base.Docs.Binding(owner, nameof(T))
+    metadata = get(Base.Docs.meta(owner), binding, nothing)
+    isnothing(metadata) && return ""
+    isempty(metadata.order) && return ""
+    return strip(join(metadata.docs[first(metadata.order)].text))
 end
 
 """
