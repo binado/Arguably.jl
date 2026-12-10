@@ -166,7 +166,9 @@ end
     @test_throws ArgumentError @eval @subcommands Inspect ExportCatalog
     @test Chave.parse(Inspect, ["a", "1"]) isa Inspect
     @test_throws ArgumentError @eval @subcommands DEFAULT_COUNT Inspect
-    @test_throws ArgumentError @eval @subcommands Imported Inspect
+    if VERSION >= v"1.12"
+        @test_throws ArgumentError @eval @subcommands Imported Inspect
+    end
     # A name that `Base` merely exports is still free to use.
     @eval @subcommands Text Inspect
     @test Chave.parse(Text, ["inspect", "a", "1"]) isa Inspect

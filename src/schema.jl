@@ -56,11 +56,14 @@ end
 # Declaring a group over an existing binding would silently replace it, for example
 # when the group name is left out of `@subcommands Sync Status`.
 # Other names that are only visible through `using`, such as `Base.Text`, are allowed.
+# On Julia 1.11, looking up such a name imports it and blocks the declaration, so
+# only the module's own definitions are checked there.
 function _check_group_name(mod::Module, name::Symbol)
-    isdefined(mod, name) || return nothing
+    own = name in names(mod; all = true)
+    (own || VERSION >= v"1.12") && isdefined(mod, name) || return nothing
     value = getglobal(mod, name)
     value isa Type && !isnothing(subcommands(value)) && return nothing
-    _is_command(value) || name in names(mod; all = true) || return nothing
+    own || _is_command(value) || return nothing
     throw(ArgumentError("$name is already defined; @subcommands needs a new name for the group"))
 end
 
