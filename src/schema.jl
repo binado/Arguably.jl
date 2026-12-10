@@ -176,7 +176,7 @@ name; pass `"name" => Type` to override one. Names must consist of ASCII letters
 digits and hyphens, and start with a letter or digit.
 
 `Group` must be a new name or an existing group. It only identifies the set of
-commands: they do not subtype it, and `Chave.parse(Group, argv)` returns the command
+commands: they do not subtype it, and `Arguably.parse(Group, argv)` returns the command
 itself. Handlers therefore need methods for the command types, not for `Group`.
 
 A string immediately above `@subcommands` becomes the group's CLI help summary.

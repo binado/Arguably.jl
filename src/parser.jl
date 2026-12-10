@@ -1,9 +1,9 @@
 """
-    Chave.CLIError(message, program=nothing)
+    Arguably.CLIError(message, program=nothing)
 
-Exception thrown by [`Chave.parse`](@ref) when command-line arguments are invalid.
+Exception thrown by [`Arguably.parse`](@ref) when command-line arguments are invalid.
 `program` names the command that rejected them, such as `"checkout sync"`.
-[`Chave.parse`](@ref) fills it in when it is `nothing`, so a [`Chave.parse_value`](@ref)
+[`Arguably.parse`](@ref) fills it in when it is `nothing`, so a [`Arguably.parse_value`](@ref)
 method only needs to supply `message`.
 """
 struct CLIError <: Exception
@@ -14,9 +14,9 @@ CLIError(message) = CLIError(message, nothing)
 Base.showerror(io::IO, err::CLIError) = print(io, err.message)
 
 """
-    Chave.HelpRequested(text)
+    Arguably.HelpRequested(text)
 
-Exception thrown by [`Chave.parse`](@ref) when `-h` or `--help` is requested
+Exception thrown by [`Arguably.parse`](@ref) when `-h` or `--help` is requested
 (or when a subcommand group is invoked with no arguments). `text` holds the
 rendered help message.
 """
@@ -28,7 +28,7 @@ Base.showerror(io::IO, err::HelpRequested) = print(io, err.text)
 _option_name(field::Symbol) = "--" * replace(string(field), '_' => '-')
 
 """
-    Chave.parse_value(T, text)
+    Arguably.parse_value(T, text)
 
 Convert one argument to type `T`. Extend for your own types when the default
 `Base.parse` fallback is not suitable.
@@ -48,11 +48,11 @@ function _convert_argument(T, text, label)
 end
 
 """
-    Chave.parse(T, argv=ARGS; program=Chave._kebab_case(nameof(T)))
+    Arguably.parse(T, argv=ARGS; program=Arguably._kebab_case(nameof(T)))
 
 Return a typed command without printing, exiting, or running it.
 Accepts a `@command` struct type or a `@subcommands` group type.
-Throw a [`Chave.CLIError`](@ref) on invalid input or [`Chave.HelpRequested`](@ref) for `--help`.
+Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested`](@ref) for `--help`.
 """
 function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
     group = subcommands(T)

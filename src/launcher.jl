@@ -8,7 +8,7 @@ function _summary(T)
 end
 
 """
-    Chave.help(T; program=Chave._kebab_case(nameof(T)))
+    Arguably.help(T; program=Arguably._kebab_case(nameof(T)))
 
 Return text suitable for `--help` for a `@command` or `@subcommands` type.
 """
@@ -88,7 +88,7 @@ function _check_handler(handler, ::Type{T}) where {T}
 end
 
 """
-    Chave.main(handler, command, argv=ARGS; program=Chave._kebab_case(nameof(command)), out=stdout, err=stderr)
+    Arguably.main(handler, command, argv=ARGS; program=Arguably._kebab_case(nameof(command)), out=stdout, err=stderr)
 
 Parse and run a `@command` type or a `@subcommands` group type.
 Verify that `handler` covers every registered command type before parsing.

@@ -1,4 +1,4 @@
-using Chave
+using Arguably
 using Test
 
 const DEFAULT_COUNT = 3
@@ -28,7 +28,7 @@ end
 struct Key
     text::String
 end
-Chave.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
+Arguably.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
 
 @command struct Custom
     @positional key::Key
@@ -57,7 +57,7 @@ end
 @command struct _Hidden end
 
 module ImportedCommands
-    using Chave
+    using Arguably
     export Imported
     @command struct Imported end
 end
@@ -73,84 +73,84 @@ throwing_handler(::ExportCatalog) = :ok
 
 @testset "Public API" begin
     for sym in (:CLIError, :HelpRequested, :help, :main, :parse, :parse_value)
-        @test Base.ispublic(Chave, sym)
-        @test !Base.isexported(Chave, sym)
+        @test Base.ispublic(Arguably, sym)
+        @test !Base.isexported(Arguably, sym)
     end
     for sym in (Symbol("@command"), Symbol("@subcommands"))
-        @test Base.isexported(Chave, sym)
+        @test Base.isexported(Arguably, sym)
     end
 end
 
 @testset "Typed results and defaults" begin
-    parsed = Chave.parse(Inspect, ["sample", "-1.25"])
+    parsed = Arguably.parse(Inspect, ["sample", "-1.25"])
     @test parsed isa Inspect
     @test parsed.catalog == "sample"
     @test parsed.scale == -1.25
     @test parsed.retries == DEFAULT_COUNT
     @test !parsed.verbose
-    parsed = Chave.parse(Inspect, ["--retries=-2", "--verbose", "sample", "1"])
+    parsed = Arguably.parse(Inspect, ["--retries=-2", "--verbose", "sample", "1"])
     @test parsed.retries == -2
     @test parsed.verbose
-    @test Chave.parse(Inspect, ["--", "--catalog", "1"]).catalog == "--catalog"
-    @test Chave.parse(Required, ["--output-file", "x"]).output_file == "x"
-    @test Chave.parse(Required, ["--output-file=--"]).output_file == "--"
-    @test Chave.parse(Empty, String[]) isa Empty
-    @test Chave.parse(Defaults, String[]).decorate
-    @test !Chave.parse(Defaults, ["--no-decorate"]).decorate
-    @test Chave.parse(Custom, ["abc"]).key.text == "ABC"
+    @test Arguably.parse(Inspect, ["--", "--catalog", "1"]).catalog == "--catalog"
+    @test Arguably.parse(Required, ["--output-file", "x"]).output_file == "x"
+    @test Arguably.parse(Required, ["--output-file=--"]).output_file == "--"
+    @test Arguably.parse(Empty, String[]) isa Empty
+    @test Arguably.parse(Defaults, String[]).decorate
+    @test !Arguably.parse(Defaults, ["--no-decorate"]).decorate
+    @test Arguably.parse(Custom, ["abc"]).key.text == "ABC"
 end
 
 @testset "Help and errors" begin
-    help = Chave.help(Inspect; program = "tool inspect")
+    help = Arguably.help(Inspect; program = "tool inspect")
     @test occursin("Usage: tool inspect [options] <catalog> <scale>", help)
     @test occursin("Inspect a simulated catalog.", help)
     @test occursin("Catalog identifier.", help)
     @test occursin("Number of attempts.", help)
-    @test !occursin("No documentation found", Chave.help(Required))
-    @test_throws Chave.HelpRequested Chave.parse(Inspect, ["--help"])
+    @test !occursin("No documentation found", Arguably.help(Required))
+    @test_throws Arguably.HelpRequested Arguably.parse(Inspect, ["--help"])
     for argv in (
             ["--unknown"], ["--retries", "--verbose"], ["--retries=wat", "a", "1"],
             ["--verbose", "--verbose", "a", "1"], ["--verbose=false", "a", "1"], ["a", "1", "extra"],
         )
-        @test_throws Chave.CLIError Chave.parse(Inspect, argv)
+        @test_throws Arguably.CLIError Arguably.parse(Inspect, argv)
     end
-    @test_throws Chave.CLIError Chave.parse(Required, String[])
+    @test_throws Arguably.CLIError Arguably.parse(Required, String[])
 end
 
 @testset "Subcommands" begin
-    @test Chave.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
-    @test Chave.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)
-    @test Chave.subcommands(AliasedTool) == (
+    @test Arguably.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
+    @test Arguably.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)
+    @test Arguably.subcommands(AliasedTool) == (
         "inspect" => Inspect, "export" => Required, "http-server" => HTTPServer,
     )
-    @test Chave.subcommands(SingleGroup) == ("inspect" => Inspect,)
+    @test Arguably.subcommands(SingleGroup) == ("inspect" => Inspect,)
 
-    parsed_inspect = Chave.parse(CatalogTool, ["inspect", "sample", "2.5"])
+    parsed_inspect = Arguably.parse(CatalogTool, ["inspect", "sample", "2.5"])
     @test parsed_inspect isa Inspect
     @test parsed_inspect.catalog == "sample"
 
-    parsed_export = Chave.parse(CatalogTool, ["export-catalog", "--output-file", "out.csv"])
+    parsed_export = Arguably.parse(CatalogTool, ["export-catalog", "--output-file", "out.csv"])
     @test parsed_export isa ExportCatalog
     @test parsed_export.output_file == "out.csv"
 
-    parsed_alias = Chave.parse(AliasedTool, ["export", "--output-file", "x"])
+    parsed_alias = Arguably.parse(AliasedTool, ["export", "--output-file", "x"])
     @test parsed_alias isa Required && parsed_alias.output_file == "x"
-    @test Chave.parse(AliasedTool, ["http-server"]).port == 8080
+    @test Arguably.parse(AliasedTool, ["http-server"]).port == 8080
 
-    help = Chave.help(CatalogTool)
+    help = Arguably.help(CatalogTool)
     @test occursin("Usage: catalog-tool <command> [arguments]", help)
     @test occursin("Manage simulated catalogs.", help)
     @test occursin("Inspect a simulated catalog.", help)
     @test occursin("Export catalog data.", help)
     @test findfirst("  inspect  ", help) < findfirst("  export-catalog  ", help)
 
-    reversed_help = Chave.help(ReversedTool)
+    reversed_help = Arguably.help(ReversedTool)
     @test findfirst("  export-catalog  ", reversed_help) < findfirst("  inspect  ", reversed_help)
 
-    @test_throws Chave.HelpRequested Chave.parse(CatalogTool, String[])
-    @test_throws Chave.HelpRequested Chave.parse(CatalogTool, ["--help"])
-    @test_throws Chave.HelpRequested Chave.parse(CatalogTool, ["inspect", "-h"])
-    @test_throws Chave.CLIError Chave.parse(CatalogTool, ["missing"])
+    @test_throws Arguably.HelpRequested Arguably.parse(CatalogTool, String[])
+    @test_throws Arguably.HelpRequested Arguably.parse(CatalogTool, ["--help"])
+    @test_throws Arguably.HelpRequested Arguably.parse(CatalogTool, ["inspect", "-h"])
+    @test_throws Arguably.CLIError Arguably.parse(CatalogTool, ["missing"])
 
     @test_throws ArgumentError @eval @subcommands BadNotCommand NotACommand
     @test_throws ArgumentError @eval @subcommands BadDuplicate Inspect "inspect" => Required
@@ -166,20 +166,20 @@ end
     @eval aliases = ["first", "second"]
     @eval @subcommands OnceTool pop!(aliases) => Inspect
     @test @eval aliases == ["first"]
-    @test @eval Chave.parse(OnceTool, ["second", "a", "1"]) isa Inspect
+    @test @eval Arguably.parse(OnceTool, ["second", "a", "1"]) isa Inspect
 
     # A forgotten group name must not replace the first command.
     @test_throws ArgumentError @eval @subcommands Inspect ExportCatalog
-    @test Chave.parse(Inspect, ["a", "1"]) isa Inspect
+    @test Arguably.parse(Inspect, ["a", "1"]) isa Inspect
     @test_throws ArgumentError @eval @subcommands DEFAULT_COUNT Inspect
     if VERSION >= v"1.12"
         @test_throws ArgumentError @eval @subcommands Imported Inspect
     end
     # A name that `Base` merely exports is still free to use.
     @eval @subcommands Text Inspect
-    @test Chave.parse(Text, ["inspect", "a", "1"]) isa Inspect
+    @test Arguably.parse(Text, ["inspect", "a", "1"]) isa Inspect
     # An existing group can be declared again, as when reloading a script.
-    @test isnothing(Chave._check_group_name(@__MODULE__, :CatalogTool))
+    @test isnothing(Arguably._check_group_name(@__MODULE__, :CatalogTool))
 end
 
 @testset "Launcher" begin
@@ -187,54 +187,54 @@ end
     received = Any[]
     handler = Base.Fix1(push!, received)
 
-    @test Chave.main(handler, CatalogTool, ["--help"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["--help"]; program = "tool", out, err) == 0
     help_text = String(take!(out))
     @test occursin("Usage: tool <command> [arguments]", help_text)
     @test occursin("Manage simulated catalogs.", help_text)
     @test occursin("Inspect a simulated catalog.", help_text)
     @test isempty(received)
 
-    @test Chave.main(handler, CatalogTool, ["-h"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["-h"]; program = "tool", out, err) == 0
     @test occursin("Usage: tool <command> [arguments]", String(take!(out)))
     @test isempty(take!(err))
 
-    @test Chave.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err) == 0
     @test occursin("Usage: tool inspect", String(take!(out)))
 
-    @test Chave.main(handler, CatalogTool, ["missing"]; program = "tool", out, err) == 2
+    @test Arguably.main(handler, CatalogTool, ["missing"]; program = "tool", out, err) == 2
     @test occursin("tool: unknown command", String(take!(err)))
 
-    @test Chave.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
+    @test Arguably.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
     @test String(take!(err)) ==
         "tool inspect: missing required argument catalog\nTry 'tool inspect --help' for more information.\n"
     @test isempty(take!(out))
     @test isempty(received)
 
-    @test Chave.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err) == 0
     @test only(received) isa Inspect
 
-    @test Chave.main(complete_handler, CatalogTool, ["export-catalog", "--output-file=a"]; out, err) == 0
+    @test Arguably.main(complete_handler, CatalogTool, ["export-catalog", "--output-file=a"]; out, err) == 0
 
     seen = Ref{Any}(nothing)
-    @test Chave.main(Inspect, ["sample", "1.5"]; out, err) do cmd
+    @test Arguably.main(Inspect, ["sample", "1.5"]; out, err) do cmd
         seen[] = cmd
     end == 0
     @test seen[] isa Inspect && seen[].catalog == "sample"
 
-    @test_throws ArgumentError Chave.main(incomplete_handler, CatalogTool, ["--help"]; out, err)
-    @test_throws ArgumentError Chave.main(incomplete_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
-    @test_throws ArgumentError Chave.main(incomplete_handler, ExportCatalog, String[]; out, err)
-    @test_throws ArgumentError Chave.main(handler, NotACommand, String[]; out, err)
+    @test_throws ArgumentError Arguably.main(incomplete_handler, CatalogTool, ["--help"]; out, err)
+    @test_throws ArgumentError Arguably.main(incomplete_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    @test_throws ArgumentError Arguably.main(incomplete_handler, ExportCatalog, String[]; out, err)
+    @test_throws ArgumentError Arguably.main(handler, NotACommand, String[]; out, err)
     group_handler(::CatalogTool) = nothing
-    @test_throws "Commands are not subtypes of" Chave.main(group_handler, CatalogTool, String[]; out, err)
+    @test_throws "Commands are not subtypes of" Arguably.main(group_handler, CatalogTool, String[]; out, err)
 
     for (result, status) in ((3, 3), (0x02, 2), (nothing, 0), (true, 0), (false, 0), ("text", 0))
-        @test Chave.main(_ -> result, Inspect, ["a", "1"]; out, err) == status
+        @test Arguably.main(_ -> result, Inspect, ["a", "1"]; out, err) == status
     end
-    @test_throws ErrorException Chave.main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    @test_throws ErrorException Arguably.main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
     # Parser exception types raised by a handler are not parse failures.
-    for exception in (Chave.CLIError("from handler"), Chave.HelpRequested("from handler"))
-        @test_throws typeof(exception) Chave.main(Inspect, ["a", "1"]; out, err) do _
+    for exception in (Arguably.CLIError("from handler"), Arguably.HelpRequested("from handler"))
+        @test_throws typeof(exception) Arguably.main(Inspect, ["a", "1"]; out, err) do _
             throw(exception)
         end
     end
@@ -243,7 +243,7 @@ end
 @testset "Program name in errors" begin
     function program_of(T, argv)
         return try
-            Chave.parse(T, argv; program = "tool")
+            Arguably.parse(T, argv; program = "tool")
         catch err
             err.program
         end
@@ -251,17 +251,17 @@ end
     @test program_of(CatalogTool, ["missing"]) == "tool"
     @test program_of(CatalogTool, ["inspect", "a", "wat"]) == "tool inspect"
     @test program_of(Required, String[]) == "tool"
-    @test isnothing(Chave.CLIError("custom").program)
+    @test isnothing(Arguably.CLIError("custom").program)
 end
 
 @testset "Handler exit status" begin
     project = joinpath(@__DIR__, "..")
     script = """
-    using Chave
+    using Arguably
     @command struct Fail end
     handle(::Fail) = 3
     function (@main)(args)
-        return Chave.main(handle, Fail, args)
+        return Arguably.main(handle, Fail, args)
     end
     """
     mktemp() do path, io
