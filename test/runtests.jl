@@ -199,7 +199,8 @@ end
     @test occursin("tool: unknown command", String(take!(err)))
 
     @test Chave.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
-    @test occursin("missing required argument catalog", String(take!(err)))
+    @test String(take!(err)) ==
+        "tool inspect: missing required argument catalog\nTry 'tool inspect --help' for more information.\n"
     @test isempty(take!(out))
     @test isempty(received)
 
@@ -218,12 +219,50 @@ end
     @test_throws ArgumentError Chave.main(incomplete_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
     @test_throws ArgumentError Chave.main(incomplete_handler, ExportCatalog, String[]; out, err)
     @test_throws ArgumentError Chave.main(handler, NotACommand, String[]; out, err)
+    group_handler(::CatalogTool) = nothing
+    @test_throws "Commands are not subtypes of" Chave.main(group_handler, CatalogTool, String[]; out, err)
+
+    for (result, status) in ((3, 3), (0x02, 2), (nothing, 0), (true, 0), (false, 0), ("text", 0))
+        @test Chave.main(_ -> result, Inspect, ["a", "1"]; out, err) == status
+    end
     @test_throws ErrorException Chave.main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
     # Parser exception types raised by a handler are not parse failures.
     for exception in (Chave.CLIError("from handler"), Chave.HelpRequested("from handler"))
         @test_throws typeof(exception) Chave.main(Inspect, ["a", "1"]; out, err) do _
             throw(exception)
         end
+    end
+end
+
+@testset "Program name in errors" begin
+    function program_of(T, argv)
+        return try
+            Chave.parse(T, argv; program = "tool")
+        catch err
+            err.program
+        end
+    end
+    @test program_of(CatalogTool, ["missing"]) == "tool"
+    @test program_of(CatalogTool, ["inspect", "a", "wat"]) == "tool inspect"
+    @test program_of(Required, String[]) == "tool"
+    @test isnothing(Chave.CLIError("custom").program)
+end
+
+@testset "Handler exit status" begin
+    project = joinpath(@__DIR__, "..")
+    script = """
+    using Chave
+    @command struct Fail end
+    handle(::Fail) = 3
+    function (@main)(args)
+        return Chave.main(handle, Fail, args)
+    end
+    """
+    mktemp() do path, io
+        write(io, script)
+        close(io)
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $path`
+        @test run(ignorestatus(cmd)).exitcode == 3
     end
 end
 
@@ -255,4 +294,5 @@ end
     @test res_err.code == 2
     @test isempty(res_err.out)
     @test occursin("checkout: unknown command", res_err.err)
+    @test occursin("Try 'checkout --help' for more information.", res_err.err)
 end

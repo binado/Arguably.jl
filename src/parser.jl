@@ -1,11 +1,16 @@
 """
-    Chave.CLIError(message)
+    Chave.CLIError(message, program=nothing)
 
 Exception thrown by [`Chave.parse`](@ref) when command-line arguments are invalid.
+`program` names the command that rejected them, such as `"checkout sync"`.
+[`Chave.parse`](@ref) fills it in when it is `nothing`, so a [`Chave.parse_value`](@ref)
+method only needs to supply `message`.
 """
 struct CLIError <: Exception
     message::String
+    program::Union{Nothing, String}
 end
+CLIError(message) = CLIError(message, nothing)
 Base.showerror(io::IO, err::CLIError) = print(io, err.message)
 
 """
@@ -51,8 +56,13 @@ Throw a [`Chave.CLIError`](@ref) on invalid input or [`Chave.HelpRequested`](@re
 """
 function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
     group = subcommands(T)
-    isnothing(group) || return _parse_subcommands(T, group, argv, program)
-    return _parse_command(T, argv, program)
+    try
+        isnothing(group) || return _parse_subcommands(T, group, argv, program)
+        return _parse_command(T, argv, program)
+    catch err
+        err isa CLIError && isnothing(err.program) || rethrow()
+        throw(CLIError(err.message, string(program)))
+    end
 end
 
 function _parse_subcommands(::Type{T}, group, argv, program) where {T}

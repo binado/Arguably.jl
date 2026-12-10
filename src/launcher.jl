@@ -80,7 +80,9 @@ function _check_handler(handler, ::Type{T}) where {T}
     end
     if !isempty(missing_types)
         names = join(missing_types, ", ")
-        throw(ArgumentError("handler $handler is missing methods for: $names"))
+        hint = hasmethod(handler, Tuple{T}) ?
+            ". Commands are not subtypes of $T; define one method per command" : ""
+        throw(ArgumentError("handler $handler is missing methods for: $names$hint"))
     end
     return nothing
 end
@@ -90,7 +92,11 @@ end
 
 Parse and run a `@command` type or a `@subcommands` group type.
 Verify that `handler` covers every registered command type before parsing.
-Return `0` on success/help and `2` for a parsing error. Handler errors propagate.
+The result is an exit status. Help returns `0`. A parsing error is reported on `err`
+and returns `2`. After a successful parse, an integer returned by `handler` is passed
+through (use `0` to `255`); any other value, including a `Bool`, gives `0`. End a
+handler with `return nothing` if its last expression yields an unrelated integer, as
+`write` does. Handler errors propagate.
 """
 function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr) where {T}
     _check_handler(handler, T)
@@ -101,11 +107,13 @@ function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)),
             print(out, exc.text)
             return 0
         elseif exc isa CLIError
-            println(err, program, ": ", exc.message)
+            name = something(exc.program, program)
+            println(err, name, ": ", exc.message)
+            println(err, "Try '", name, " --help' for more information.")
             return 2
         end
         rethrow()
     end
-    handler(parsed)
-    return 0
+    result = handler(parsed)
+    return result isa Integer && !(result isa Bool) ? Int(result) : 0
 end

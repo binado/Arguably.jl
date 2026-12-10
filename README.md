@@ -65,7 +65,9 @@ part of the API.
 - Use `--` to stop option recognition. Short aliases other than `-h` are out of scope.
 - Use `@subcommands Group Cmd1 Cmd2 ...` to group independent `@command` structs
   behind one nominal type in help order. Subcommand names default to kebab-case
-  from each type name; pass `"alias" => Cmd` to override one.
+  from each type name; pass `"alias" => Cmd` to override one. The group only
+  identifies the set: commands do not subtype it, and parsing returns the command
+  itself.
 - Use `Chave.parse(Type, argv)` and `Chave.help(Type)` for fine-grained control
   over either a single `@command` or a `@subcommands` group. Parsing itself
   never prints, exits, or runs handlers; it throws `Chave.CLIError` or
@@ -73,8 +75,10 @@ part of the API.
 - Use `Chave.main(handle, Type, args)` (or `Chave.main(Type, args) do cmd ... end`)
   inside `function (@main)(args)` for script entry points (Julia 1.11+) or
   `julia -m PackageName` (Julia 1.12+). `Chave.main` checks with `hasmethod` that `handle`
-  covers every registered command before parsing, and returns `0` on
-  success/help or `2` on parse errors. Avoid naming your handler `run` to keep
+  covers every registered command before parsing. It returns `0` for help and `2`
+  for parse errors, naming the command that failed. An integer returned by
+  `handle` becomes the exit status; other values, including `Bool`, give `0`. End
+  with `return nothing` after calls such as `write` that yield a count. Avoid naming your handler `run` to keep
   `Base.run` unshadowed.
 - Extend `Chave.parse_value` for domain-specific types. The default
   conversion uses `Base.parse` plus specializations for `String` and `Symbol`.
