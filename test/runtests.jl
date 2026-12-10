@@ -34,54 +34,271 @@ Chave.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
     @positional key::Key
 end
 
+"Export catalog data."
+@command struct ExportCatalog
+    @option output_file::String
+end
+
+@command struct HTTPServer
+    @option port::Int = 8080
+end
+
+"Manage simulated catalogs."
+@subcommands CatalogTool Inspect ExportCatalog
+
+@subcommands ReversedTool ExportCatalog Inspect
+@subcommands AliasedTool Inspect "export" => Required HTTPServer
+@subcommands SingleGroup Inspect
+
+struct NotACommand
+    x::Int
+end
+
+@command struct _Hidden end
+
+module ImportedCommands
+    using Chave
+    export Imported
+    @command struct Imported end
+end
+using .ImportedCommands
+
+incomplete_handler(::Inspect) = :ok
+
+complete_handler(cmd::Inspect) = (:inspect, cmd.catalog)
+complete_handler(cmd::ExportCatalog) = (:export, cmd.output_file)
+
+throwing_handler(::Inspect) = error("boom")
+throwing_handler(::ExportCatalog) = :ok
+
+@testset "Public API" begin
+    for sym in (:CLIError, :HelpRequested, :help, :main, :parse, :parse_value)
+        @test Base.ispublic(Chave, sym)
+        @test !Base.isexported(Chave, sym)
+    end
+    for sym in (Symbol("@command"), Symbol("@subcommands"))
+        @test Base.isexported(Chave, sym)
+    end
+end
+
 @testset "Typed results and defaults" begin
-    parsed = parse_cli(Inspect, ["sample", "-1.25"])
+    parsed = Chave.parse(Inspect, ["sample", "-1.25"])
     @test parsed isa Inspect
     @test parsed.catalog == "sample"
     @test parsed.scale == -1.25
     @test parsed.retries == DEFAULT_COUNT
     @test !parsed.verbose
-    parsed = parse_cli(Inspect, ["--retries=-2", "--verbose", "sample", "1"])
+    parsed = Chave.parse(Inspect, ["--retries=-2", "--verbose", "sample", "1"])
     @test parsed.retries == -2
     @test parsed.verbose
-    @test parse_cli(Inspect, ["--", "--catalog", "1"]).catalog == "--catalog"
-    @test parse_cli(Required, ["--output-file", "x"]).output_file == "x"
-    @test parse_cli(Required, ["--output-file=--"]).output_file == "--"
-    @test parse_cli(Empty, String[]) isa Empty
-    @test parse_cli(Defaults, String[]).decorate
-    @test !parse_cli(Defaults, ["--no-decorate"]).decorate
-    @test parse_cli(Custom, ["abc"]).key.text == "ABC"
+    @test Chave.parse(Inspect, ["--", "--catalog", "1"]).catalog == "--catalog"
+    @test Chave.parse(Required, ["--output-file", "x"]).output_file == "x"
+    @test Chave.parse(Required, ["--output-file=--"]).output_file == "--"
+    @test Chave.parse(Empty, String[]) isa Empty
+    @test Chave.parse(Defaults, String[]).decorate
+    @test !Chave.parse(Defaults, ["--no-decorate"]).decorate
+    @test Chave.parse(Custom, ["abc"]).key.text == "ABC"
 end
 
 @testset "Help and errors" begin
-    help = cli_help(Inspect; program = "tool inspect")
+    help = Chave.help(Inspect; program = "tool inspect")
     @test occursin("Usage: tool inspect [options] <catalog> <scale>", help)
     @test occursin("Inspect a simulated catalog.", help)
     @test occursin("Catalog identifier.", help)
     @test occursin("Number of attempts.", help)
-    @test !occursin("No documentation found", cli_help(Required))
-    @test_throws Chave.HelpRequested parse_cli(Inspect, ["--help"])
+    @test !occursin("No documentation found", Chave.help(Required))
+    @test_throws Chave.HelpRequested Chave.parse(Inspect, ["--help"])
     for argv in (
             ["--unknown"], ["--retries", "--verbose"], ["--retries=wat", "a", "1"],
             ["--verbose", "--verbose", "a", "1"], ["--verbose=false", "a", "1"], ["a", "1", "extra"],
         )
-        @test_throws Chave.CLIError parse_cli(Inspect, argv)
+        @test_throws Chave.CLIError Chave.parse(Inspect, argv)
     end
-    @test_throws Chave.CLIError parse_cli(Required, String[])
+    @test_throws Chave.CLIError Chave.parse(Required, String[])
+end
+
+@testset "Subcommands" begin
+    @test Chave.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
+    @test Chave.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)
+    @test Chave.subcommands(AliasedTool) == (
+        "inspect" => Inspect, "export" => Required, "http-server" => HTTPServer,
+    )
+    @test Chave.subcommands(SingleGroup) == ("inspect" => Inspect,)
+
+    parsed_inspect = Chave.parse(CatalogTool, ["inspect", "sample", "2.5"])
+    @test parsed_inspect isa Inspect
+    @test parsed_inspect.catalog == "sample"
+
+    parsed_export = Chave.parse(CatalogTool, ["export-catalog", "--output-file", "out.csv"])
+    @test parsed_export isa ExportCatalog
+    @test parsed_export.output_file == "out.csv"
+
+    parsed_alias = Chave.parse(AliasedTool, ["export", "--output-file", "x"])
+    @test parsed_alias isa Required && parsed_alias.output_file == "x"
+    @test Chave.parse(AliasedTool, ["http-server"]).port == 8080
+
+    help = Chave.help(CatalogTool)
+    @test occursin("Usage: catalog-tool <command> [arguments]", help)
+    @test occursin("Manage simulated catalogs.", help)
+    @test occursin("Inspect a simulated catalog.", help)
+    @test occursin("Export catalog data.", help)
+    @test findfirst("  inspect  ", help) < findfirst("  export-catalog  ", help)
+
+    reversed_help = Chave.help(ReversedTool)
+    @test findfirst("  export-catalog  ", reversed_help) < findfirst("  inspect  ", reversed_help)
+
+    @test_throws Chave.HelpRequested Chave.parse(CatalogTool, String[])
+    @test_throws Chave.HelpRequested Chave.parse(CatalogTool, ["--help"])
+    @test_throws Chave.HelpRequested Chave.parse(CatalogTool, ["inspect", "-h"])
+    @test_throws Chave.CLIError Chave.parse(CatalogTool, ["missing"])
+
+    @test_throws ArgumentError @eval @subcommands BadNotCommand NotACommand
+    @test_throws ArgumentError @eval @subcommands BadDuplicate Inspect "inspect" => Required
+    @test_throws ArgumentError @eval @subcommands BadName "--help" => Inspect
+    @test_throws LoadError @eval @subcommands BadEmpty
+    @test !isdefined(@__MODULE__, :BadDuplicate)
+
+    @test_throws ArgumentError @eval @subcommands BadNewline "inspect\n" => Inspect
+    @test_throws ArgumentError @eval @subcommands BadDerived _Hidden
+    @eval @subcommands RenamedTool "hidden" => _Hidden
+
+    # Each argument is evaluated once, so the stored names are the validated ones.
+    @eval aliases = ["first", "second"]
+    @eval @subcommands OnceTool pop!(aliases) => Inspect
+    @test @eval aliases == ["first"]
+    @test @eval Chave.parse(OnceTool, ["second", "a", "1"]) isa Inspect
+
+    # A forgotten group name must not replace the first command.
+    @test_throws ArgumentError @eval @subcommands Inspect ExportCatalog
+    @test Chave.parse(Inspect, ["a", "1"]) isa Inspect
+    @test_throws ArgumentError @eval @subcommands DEFAULT_COUNT Inspect
+    if VERSION >= v"1.12"
+        @test_throws ArgumentError @eval @subcommands Imported Inspect
+    end
+    # A name that `Base` merely exports is still free to use.
+    @eval @subcommands Text Inspect
+    @test Chave.parse(Text, ["inspect", "a", "1"]) isa Inspect
+    # An existing group can be declared again, as when reloading a script.
+    @test isnothing(Chave._check_group_name(@__MODULE__, :CatalogTool))
 end
 
 @testset "Launcher" begin
     out, err = IOBuffer(), IOBuffer()
     received = Any[]
     handler = Base.Fix1(push!, received)
-    commands = (inspect = Inspect, export_catalog = Required)
-    @test cli_main(handler, commands, ["--help"]; program = "tool", out, err) == 0
-    @test occursin("Inspect a simulated catalog.", String(take!(out)))
+
+    @test Chave.main(handler, CatalogTool, ["--help"]; program = "tool", out, err) == 0
+    help_text = String(take!(out))
+    @test occursin("Usage: tool <command> [arguments]", help_text)
+    @test occursin("Manage simulated catalogs.", help_text)
+    @test occursin("Inspect a simulated catalog.", help_text)
     @test isempty(received)
-    @test cli_main(handler, commands, ["inspect", "-h"]; program = "tool", out, err) == 0
+
+    @test Chave.main(handler, CatalogTool, ["-h"]; program = "tool", out, err) == 0
+    @test occursin("Usage: tool <command> [arguments]", String(take!(out)))
+    @test isempty(take!(err))
+
+    @test Chave.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err) == 0
     @test occursin("Usage: tool inspect", String(take!(out)))
-    @test cli_main(handler, commands, ["missing"]; program = "tool", out, err) == 2
-    @test occursin("unknown command", String(take!(err)))
-    @test cli_main(handler, commands, ["inspect", "a", "1"]; program = "tool", out, err) == 0
+
+    @test Chave.main(handler, CatalogTool, ["missing"]; program = "tool", out, err) == 2
+    @test occursin("tool: unknown command", String(take!(err)))
+
+    @test Chave.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
+    @test String(take!(err)) ==
+        "tool inspect: missing required argument catalog\nTry 'tool inspect --help' for more information.\n"
+    @test isempty(take!(out))
+    @test isempty(received)
+
+    @test Chave.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err) == 0
     @test only(received) isa Inspect
+
+    @test Chave.main(complete_handler, CatalogTool, ["export-catalog", "--output-file=a"]; out, err) == 0
+
+    seen = Ref{Any}(nothing)
+    @test Chave.main(Inspect, ["sample", "1.5"]; out, err) do cmd
+        seen[] = cmd
+    end == 0
+    @test seen[] isa Inspect && seen[].catalog == "sample"
+
+    @test_throws ArgumentError Chave.main(incomplete_handler, CatalogTool, ["--help"]; out, err)
+    @test_throws ArgumentError Chave.main(incomplete_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    @test_throws ArgumentError Chave.main(incomplete_handler, ExportCatalog, String[]; out, err)
+    @test_throws ArgumentError Chave.main(handler, NotACommand, String[]; out, err)
+    group_handler(::CatalogTool) = nothing
+    @test_throws "Commands are not subtypes of" Chave.main(group_handler, CatalogTool, String[]; out, err)
+
+    for (result, status) in ((3, 3), (0x02, 2), (nothing, 0), (true, 0), (false, 0), ("text", 0))
+        @test Chave.main(_ -> result, Inspect, ["a", "1"]; out, err) == status
+    end
+    @test_throws ErrorException Chave.main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    # Parser exception types raised by a handler are not parse failures.
+    for exception in (Chave.CLIError("from handler"), Chave.HelpRequested("from handler"))
+        @test_throws typeof(exception) Chave.main(Inspect, ["a", "1"]; out, err) do _
+            throw(exception)
+        end
+    end
+end
+
+@testset "Program name in errors" begin
+    function program_of(T, argv)
+        return try
+            Chave.parse(T, argv; program = "tool")
+        catch err
+            err.program
+        end
+    end
+    @test program_of(CatalogTool, ["missing"]) == "tool"
+    @test program_of(CatalogTool, ["inspect", "a", "wat"]) == "tool inspect"
+    @test program_of(Required, String[]) == "tool"
+    @test isnothing(Chave.CLIError("custom").program)
+end
+
+@testset "Handler exit status" begin
+    project = joinpath(@__DIR__, "..")
+    script = """
+    using Chave
+    @command struct Fail end
+    handle(::Fail) = 3
+    function (@main)(args)
+        return Chave.main(handle, Fail, args)
+    end
+    """
+    mktemp() do path, io
+        write(io, script)
+        close(io)
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $path`
+        @test run(ignorestatus(cmd)).exitcode == 3
+    end
+end
+
+@testset "Example entry point" begin
+    example = joinpath(@__DIR__, "..", "examples", "sync.jl")
+    project = joinpath(@__DIR__, "..")
+
+    function run_example(args)
+        out, err = Pipe(), Pipe()
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $example $args`
+        proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
+        close(out.in)
+        close(err.in)
+        return (code = proc.exitcode, out = read(out, String), err = read(err, String))
+    end
+
+    res_help = run_example(["--help"])
+    @test res_help.code == 0
+    @test occursin("Usage: checkout <command> [arguments]", res_help.out)
+    @test occursin("Manage local checkouts.", res_help.out)
+    @test isempty(res_help.err)
+
+    res_sync = run_example(["sync", ".", "--retries=2", "--push"])
+    @test res_sync.code == 0
+    @test strip(res_sync.out) == "path=. retries=2 push=true"
+    @test isempty(res_sync.err)
+
+    res_err = run_example(["unknown"])
+    @test res_err.code == 2
+    @test isempty(res_err.out)
+    @test occursin("checkout: unknown command", res_err.err)
+    @test occursin("Try 'checkout --help' for more information.", res_err.err)
 end
