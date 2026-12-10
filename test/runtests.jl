@@ -162,6 +162,12 @@ end
     @test_throws ArgumentError @eval @subcommands BadDerived _Hidden
     @eval @subcommands RenamedTool "hidden" => _Hidden
 
+    # Each argument is evaluated once, so the stored names are the validated ones.
+    @eval aliases = ["first", "second"]
+    @eval @subcommands OnceTool pop!(aliases) => Inspect
+    @test @eval aliases == ["first"]
+    @test @eval Chave.parse(OnceTool, ["second", "a", "1"]) isa Inspect
+
     # A forgotten group name must not replace the first command.
     @test_throws ArgumentError @eval @subcommands Inspect ExportCatalog
     @test Chave.parse(Inspect, ["a", "1"]) isa Inspect

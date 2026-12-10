@@ -200,11 +200,11 @@ macro subcommands(name, commands...)
     return esc(
         quote
             $check_fn($__module__, $(QuoteNode(name)))
-            $build_fn($(entries...))
+            # Evaluate the arguments once, and validate them before declaring the group.
+            # A `const` because `abstract type` is not allowed inside a `let` block.
+            const $specs = $build_fn($(entries...))
             Base.@__doc__ abstract type $name end
-            let $specs = $build_fn($(entries...))
-                $subcommands_fn(::Type{$name}) = $specs
-            end
+            $subcommands_fn(::Type{$name}) = $specs
         end
     )
 end
