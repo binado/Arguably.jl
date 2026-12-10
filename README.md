@@ -71,8 +71,8 @@ part of the API.
   never prints, exits, or runs handlers; it throws `Chave.CLIError` or
   `Chave.HelpRequested`.
 - Use `Chave.main(handle, Type, args)` (or `Chave.main(Type, args) do cmd ... end`)
-  inside `function (@main)(args)` for script or `julia -m PackageName` entry
-  points (Julia 1.11+). `Chave.main` checks with `hasmethod` that `handle`
+  inside `function (@main)(args)` for script entry points (Julia 1.11+) or
+  `julia -m PackageName` (Julia 1.12+). `Chave.main` checks with `hasmethod` that `handle`
   covers every registered command before parsing, and returns `0` on
   success/help or `2` on parse errors. Avoid naming your handler `run` to keep
   `Base.run` unshadowed.
