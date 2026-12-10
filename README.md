@@ -8,31 +8,35 @@ original file at runtime.
 
 Julia 1.10 or later:
 
-    julia --project=. examples/sync.jl --help
-    julia --project=. examples/sync.jl sync --help
-    julia --project=. examples/sync.jl sync . --retries=2 --push
+```bash
+julia --project=. examples/sync.jl --help
+julia --project=. examples/sync.jl sync --help
+julia --project=. examples/sync.jl sync . --retries=2 --push
+```
 
 From another local project, use Pkg.develop(path="/path/to/Chave.jl").
 The package is not registered.
 
 ## Usage
 
-    using Chave
+```julia
+using Chave
 
-    "Sync a local checkout with its remote."
-    @command struct Sync
-        "Path to the local checkout."
-        @positional path::String
+"Sync a local checkout with its remote."
+@command struct Sync
+    "Path to the local checkout."
+    @positional path::String
 
-        "Maximum number of retries."
-        @option retries::Int = 3
+    "Maximum number of retries."
+    @option retries::Int = 3
 
-        "Enable push mode."
-        @flag push::Bool = false
-    end
+    "Enable push mode."
+    @flag push::Bool = false
+end
 
-    cmd = parse_cli(Sync, [".", "--push"])
-    @assert cmd isa Sync && cmd.push
+cmd = parse_cli(Sync, [".", "--push"])
+@assert cmd isa Sync && cmd.push
+```
 
 The string above the struct is the command summary; strings above marked fields
 are their descriptions. Ordinary comments are not part of the API.
@@ -59,9 +63,11 @@ The workflow follows GravitationalWaves.jl: Pkg.test(), a justfile, Runic,
 and separate test/format jobs. This standalone package does not need the
 monorepo's change-detection machinery.
 
-    just test
-    julia --project=@runic -e 'using Pkg; Pkg.add("Runic")'
-    just fmt
-    just check-format
+```bash
+just test
+julia --project=@runic -e 'using Pkg; Pkg.add("Runic")'
+just fmt
+just check-format
+```
 
-Without just: julia --project=. -e 'using Pkg; Pkg.test()'.
+Without just: `julia --project=. -e 'using Pkg; Pkg.test()'`.
