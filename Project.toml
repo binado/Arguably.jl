@@ -1,5 +1,6 @@
 name = "Chave"
 uuid = "5390b3fb-a76d-4048-847d-bdf1a10c8655"
+authors = ["Bernardo Porto Veronese <36862109+binado@users.noreply.github.com>"]
 version = "0.2.0"
 
 [compat]
