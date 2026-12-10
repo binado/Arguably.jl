@@ -1,5 +1,8 @@
 # Chave.jl
 
+[![CI](https://github.com/binado/Chave.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/binado/Chave.jl/actions/workflows/CI.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A small, dependency-free prototype for deriving Julia command-line parsers
 from typed structs. Field descriptions become help text without reading the
 original file at runtime.
@@ -101,3 +104,7 @@ just check-format
 ```
 
 Without just: `julia --project=. -e 'using Pkg; Pkg.test()'`.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
