@@ -20,6 +20,7 @@ makedocs(;
             "Run a command" => "getting-started.md",
             "Parse arguments and generate help" => "parse-and-help.md",
             "Group commands into subcommands" => "subcommands.md",
+            "Generate shell completions" => "completions.md",
         ],
         "API reference" => "api/reference.md",
     ],
