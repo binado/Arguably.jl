@@ -172,7 +172,7 @@ function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)),
         elseif exc isa CLIError
             name = something(exc.program, program)
             io = IOContext(err, :color => _color_enabled(err, color))
-            printstyled(io, name, ":"; color = :red, bold = true)
+            printstyled(io, name, ":"; color = :light_red, bold = true)
             println(io, " ", exc.message)
             println(io, "Try '", name, " --help' for more information.")
             return 2
