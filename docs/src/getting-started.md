@@ -1,57 +1,64 @@
-# Getting started
+# Run a command with Arguably.main
 
-Arguably requires Julia 1.11 or later. From the root of a checkout, run the
-bundled example:
-
-```sh
-julia --project=. examples/sync.jl --help
-julia --project=. examples/sync.jl sync --help
-julia --project=. examples/sync.jl sync . --retries=2 --push
-```
-
-To use Arguably in another Julia project, activate that project and run
-`using Pkg; Pkg.develop(path="/path/to/Arguably.jl")`.
-
-## Declare and parse a command
-
-```@example sync
-using Arguably
-
-"Sync a local checkout."
-@command struct Sync
-    "Checkout directory."
-    @positional path::String
-
-    "Maximum number of retries."
-    @option retries::Int = 3
-
-    "Enable pushing."
-    @flag push::Bool = false
-end
-
-command = Arguably.parse(Sync, [".", "--retries=2", "--push"])
-(command.path, command.retries, command.push)
-```
-
-Required positionals follow field order. Options accept `--name value` and
-`--name=value`, and an option without a default is required. Field underscores
-become hyphens in option names. Use `--no-push` to disable the flag and
-`--` to stop option recognition.
-
-## Run it as a script
-
-Add this entry point below the declaration in your script:
+This example turns a typed Julia struct into a command-line program. Save the
+following as `greet.jl`. Run it with Julia 1.11 or later from the Arguably
+checkout, or from a project that has Arguably installed.
 
 ```julia
-handle(cmd::Sync) = println("Syncing ", cmd.path)
+using Arguably
+
+"Greet someone by name."
+@command struct Greet
+    "Name of the person to greet."
+    @positional name::String
+
+    "Number of greetings."
+    @option times::Int = 1
+
+    "Print the greeting in uppercase."
+    @flag loud::Bool = false
+end
+
+function greet(cmd::Greet)
+    message = "Hello, $(cmd.name)!"
+    for _ in 1:cmd.times
+        println(cmd.loud ? uppercase(message) : message)
+    end
+    return nothing
+end
 
 function (@main)(args)
-    return Arguably.main(handle, Sync, args)
+    return Arguably.main(greet, Greet, args)
 end
 ```
 
-Then run `julia --project=. sync.jl . --push` from the checkout. The launcher
-prints help and returns status `0` for `--help`, or reports invalid arguments
-and returns status `2`. To dispatch several command structs from one launcher,
-declare a group with [`@subcommands`](@ref) and pass the group type to
-[`Arguably.main`](@ref).
+[`@command`](@ref) uses the fields to define the arguments. Here `name` is
+required, `--times` accepts an integer and defaults to `1`, and `--loud`
+enables uppercase output. The strings above the struct and fields become help
+text.
+
+```console
+$ julia --project=. greet.jl Ada --times=2 --loud
+HELLO, ADA!
+HELLO, ADA!
+```
+
+Julia's `@main` passes the command-line arguments to the entry point.
+[`Arguably.main`](@ref) parses them into a `Greet` and calls `greet` with it.
+On invalid arguments it writes an error to standard error and returns exit
+status `2`. On `--help` it prints usage and returns `0`.
+
+```console
+$ julia --project=. greet.jl --help
+Usage: greet [options] <name>
+
+Greet someone by name.
+
+Arguments:
+  name  Name of the person to greet.
+
+Options:
+  --times <Int64>  Number of greetings.
+  --loud / --no-loud  Print the greeting in uppercase.
+  -h, --help  Show this help.
+```

@@ -16,7 +16,11 @@ makedocs(;
     ),
     pages = [
         "Home" => "index.md",
-        "Getting started" => "getting-started.md",
+        "Guide" => [
+            "Run a command" => "getting-started.md",
+            "Parse arguments and generate help" => "parse-and-help.md",
+            "Group commands into subcommands" => "subcommands.md",
+        ],
         "API reference" => "api/reference.md",
     ],
 )
