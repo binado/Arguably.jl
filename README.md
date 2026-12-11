@@ -106,6 +106,22 @@ just check-format
 
 Without just: `julia --project=. -e 'using Pkg; Pkg.test()'`.
 
+## Documentation
+
+Build the documentation from the repository root with Julia 1.11 or later:
+
+```sh
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+julia --project=docs docs/make.jl
+```
+
+Serve `docs/build/1` with a local static web server to browse the generated pages.
+
+The Documentation workflow also builds the site on pull requests. To publish
+from `main` and version tags, set up a [write-enabled deploy key](https://documenter.juliadocs.org/stable/man/hosting/#ssh-deploy-keys). Store the Base64-encoded private key as the
+`DOCUMENTER_KEY` Actions secret. After the first deployment, set GitHub Pages
+to deploy from the root of the `gh-pages` branch.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
