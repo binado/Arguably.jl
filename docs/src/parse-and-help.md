@@ -59,3 +59,19 @@ end
 discount = Arguably.parse(Discount, ["25%"])
 println("Discount fraction: ", discount.amount.fraction)
 ```
+
+## Terminal styling
+
+Use `Arguably.main(run, Sync; color=:auto)` to style help on stdout and usage
+errors on stderr according to each stream. Use `:always` to force styling,
+including in a pipe, or `:never` to disable it.
+
+In auto mode, a nonempty `NO_COLOR` disables styling. Otherwise, a nonempty
+`FORCE_COLOR` enables it. Next, Arguably honors the destination's `:color`
+property, such as an explicit `IOContext` setting. Without that property,
+Arguably styles terminal output unless `TERM=dumb`. Pipes and files receive
+plain output by default.
+
+For direct writes, use `Arguably.help(io, Sync; color=:auto)`.
+`Arguably.help(Sync)` always returns a plain string. Your handler controls its
+own output, and your command can define its own `--color` option.

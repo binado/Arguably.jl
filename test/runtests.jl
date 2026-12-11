@@ -187,30 +187,30 @@ end
     received = Any[]
     handler = Base.Fix1(push!, received)
 
-    @test Arguably.main(handler, CatalogTool, ["--help"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["--help"]; program = "tool", out, err, color = :never) == 0
     help_text = String(take!(out))
     @test occursin("Usage: tool <command> [arguments]", help_text)
     @test occursin("Manage simulated catalogs.", help_text)
     @test occursin("Inspect a simulated catalog.", help_text)
     @test isempty(received)
 
-    @test Arguably.main(handler, CatalogTool, ["-h"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["-h"]; program = "tool", out, err, color = :never) == 0
     @test occursin("Usage: tool <command> [arguments]", String(take!(out)))
     @test isempty(take!(err))
 
-    @test Arguably.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err, color = :never) == 0
     @test occursin("Usage: tool inspect", String(take!(out)))
 
-    @test Arguably.main(handler, CatalogTool, ["missing"]; program = "tool", out, err) == 2
+    @test Arguably.main(handler, CatalogTool, ["missing"]; program = "tool", out, err, color = :never) == 2
     @test occursin("tool: unknown command", String(take!(err)))
 
-    @test Arguably.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
+    @test Arguably.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err, color = :never) == 2
     @test String(take!(err)) ==
         "tool inspect: missing required argument catalog\nTry 'tool inspect --help' for more information.\n"
     @test isempty(take!(out))
     @test isempty(received)
 
-    @test Arguably.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err) == 0
+    @test Arguably.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err, color = :never) == 0
     @test only(received) isa Inspect
 
     @test Arguably.main(complete_handler, CatalogTool, ["export-catalog", "--output-file=a"]; out, err) == 0
@@ -237,6 +237,68 @@ end
         @test_throws typeof(exception) Arguably.main(Inspect, ["a", "1"]; out, err) do _
             throw(exception)
         end
+    end
+end
+
+@testset "Terminal styling" begin
+    buffer = IOBuffer()
+    styled = IOContext(buffer, :color => true)
+    plain = IOContext(buffer, :color => false)
+    strip_sgr(text) = replace(text, r"\e\[[0-9;]*m" => "")
+    has_sgr(text) = occursin("\e[", text)
+    child_help = Arguably.help(Inspect; program = "tool inspect")
+    error_text = "tool inspect: missing required argument catalog\nTry 'tool inspect --help' for more information.\n"
+
+    withenv("NO_COLOR" => nothing, "FORCE_COLOR" => nothing) do
+        @test isnothing(Arguably.help(buffer, Inspect; program = "tool inspect"))
+        @test String(take!(buffer)) == child_help
+        Arguably.help(styled, Inspect; program = "tool inspect")
+        rendered = String(take!(buffer))
+        @test has_sgr(rendered)
+        @test strip_sgr(rendered) == child_help
+
+        for (out, err) in ((styled, plain), (plain, styled))
+            @test Arguably.main(complete_handler, CatalogTool, ["inspect", "--help"]; program = "tool", out, err) == 0
+            rendered = String(take!(buffer))
+            @test has_sgr(rendered) == (out === styled)
+            @test strip_sgr(rendered) == child_help
+
+            @test Arguably.main(complete_handler, CatalogTool, ["inspect"]; program = "tool", out, err) == 2
+            rendered = String(take!(buffer))
+            @test has_sgr(rendered) == (err === styled)
+            @test strip_sgr(rendered) == error_text
+        end
+    end
+
+    group_help = Arguably.help(CatalogTool)
+    for (no_color, force_color, color, expected) in (
+            ("1", "1", :auto, false),
+            ("", "1", :auto, true),
+            (nothing, "", :auto, false),
+            ("1", nothing, :always, true),
+            (nothing, "1", :never, false),
+        )
+        withenv("NO_COLOR" => no_color, "FORCE_COLOR" => force_color) do
+            @test Arguably.main(complete_handler, CatalogTool, String[]; out = buffer, color) == 0
+            rendered = String(take!(buffer))
+            @test has_sgr(rendered) == expected
+            @test strip_sgr(rendered) == group_help
+            @test Arguably.help(CatalogTool) == group_help
+        end
+    end
+    @test_throws ArgumentError Arguably.help(buffer, Inspect; color = "always")
+    @test_throws ArgumentError Arguably.main(complete_handler, CatalogTool, ["--help"]; color = :invalid)
+
+    withenv("FORCE_COLOR" => "1", "NO_COLOR" => nothing) do
+        caught = try
+            Arguably.parse(CatalogTool, ["inspect", "-h"]; program = "tool")
+        catch err
+            err
+        end
+        @test caught isa Arguably.HelpRequested
+        @test caught.text == child_help
+        @test sprint(showerror, caught; context = :color => true) == child_help
+        @test Arguably.HelpRequested("custom").text == "custom"
     end
 end
 
@@ -276,9 +338,10 @@ end
     example = joinpath(@__DIR__, "..", "examples", "sync.jl")
     project = joinpath(@__DIR__, "..")
 
-    function run_example(args)
+    function run_example(args; force_color = nothing)
         out, err = Pipe(), Pipe()
         cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $example $args`
+        cmd = addenv(cmd, "NO_COLOR" => nothing, "FORCE_COLOR" => force_color)
         proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
         close(out.in)
         close(err.in)
@@ -301,4 +364,16 @@ end
     @test isempty(res_err.out)
     @test occursin("checkout: unknown command", res_err.err)
     @test occursin("Try 'checkout --help' for more information.", res_err.err)
+    for (args, stream) in ((["sync", "--help"], :out), (["sync"], :err))
+        plain = run_example(args)
+        styled = run_example(args; force_color = "1")
+        @test plain.code == styled.code == (stream === :out ? 0 : 2)
+        @test isempty(getproperty(styled, stream === :out ? :err : :out))
+        @test !occursin("\e[", getproperty(plain, stream))
+        @test occursin("\e[", getproperty(styled, stream))
+        @test replace(getproperty(styled, stream), r"\e\[[0-9;]*m" => "") == getproperty(plain, stream)
+    end
+
+    @test run_example(["sync", ".", "--retries=2", "--push"]; force_color = "1") == res_sync
+
 end

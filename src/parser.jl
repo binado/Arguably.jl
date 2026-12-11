@@ -25,6 +25,11 @@ struct HelpRequested <: Exception
 end
 Base.showerror(io::IO, err::HelpRequested) = print(io, err.text)
 
+struct _HelpTarget <: Exception
+    command::Type
+    program::String
+end
+
 _option_name(field::Symbol) = "--" * replace(string(field), '_' => '-')
 
 """
@@ -55,6 +60,16 @@ Accepts a `@command` struct type or a `@subcommands` group type.
 Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested`](@ref) for `--help`.
 """
 function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
+    target = try
+        return _parse(T, argv, program)
+    catch err
+        err isa _HelpTarget || rethrow()
+        err
+    end
+    throw(HelpRequested(help(target.command; program = target.program)))
+end
+
+function _parse(::Type{T}, argv, program) where {T}
     group = subcommands(T)
     try
         isnothing(group) || return _parse_subcommands(T, group, argv, program)
@@ -68,12 +83,12 @@ end
 function _parse_subcommands(::Type{T}, group, argv, program) where {T}
     args = collect(argv)
     if isempty(args) || first(args) in ("-h", "--help")
-        throw(HelpRequested(help(T; program)))
+        throw(_HelpTarget(T, string(program)))
     end
     name = first(args)
     for (subname, command) in group
         if subname == name
-            return parse(command, @view(args[2:end]); program = "$program $subname")
+            return _parse(command, @view(args[2:end]), "$program $subname")
         end
     end
     throw(CLIError("unknown command $(repr(name))"))
@@ -99,7 +114,7 @@ function _parse_command(::Type{T}, argv, program) where {T}
         if !stop_options && arg == "--"
             stop_options = true
         elseif !stop_options && arg in ("-h", "--help")
-            throw(HelpRequested(help(T; program)))
+            throw(_HelpTarget(T, string(program)))
         elseif !stop_options && startswith(arg, "--")
             pieces = split(arg, '='; limit = 2)
             name = first(pieces)
