@@ -59,6 +59,22 @@ This also works for positionals. For programmatic access to the names, use
 [`Arguably.choices`](@ref). For a standalone CLI, see
 [`examples/export-catalog.jl`](https://github.com/binado/Arguably.jl/blob/main/examples/export-catalog.jl).
 
+## Make an option optional
+
+Declare an option as `Union{Nothing, T}` with a `nothing` default when the
+command must tell an absent option apart from any value. The value is parsed as
+`T`, and help shows `T` as the placeholder. Continue in the same REPL:
+
+```@example parse
+@command struct Head
+    "Maximum number of lines."
+    @option lines::Union{Nothing, Int} = nothing
+end
+
+println(Arguably.parse(Head, String[]).lines)
+println(Arguably.parse(Head, ["--lines", "5"]).lines)
+```
+
 ## Accept a custom argument type
 
 Extend [`Arguably.parse_value`](@ref) for a type you own when it needs a custom
@@ -83,6 +99,11 @@ end
 discount = Arguably.parse(Discount, ["25%"])
 println("Discount fraction: ", discount.amount.fraction)
 ```
+
+An `ArgumentError` or `CLIError` thrown by `parse_value` is reported as an
+invalid value. A field type with neither a `parse_value` nor a `Base.parse`
+method raises a `MethodError` instead, as does a `MethodError` inside your
+converter, because both are mistakes in the program rather than in its input.
 
 ## Terminal styling
 

@@ -7,9 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional `Union{Nothing, T}` arguments, parsed as `T`.
+- `Char` arguments, which accept a single character.
+- Documented, exported `@positional`, `@option` and `@flag` macros. Used outside
+  `@command` they throw a clear error, and `Arguably.@option` and the like are
+  accepted inside it.
+
 ### Changed
 
 - Renamed the package and module from Chave to Arguably.
+- **Breaking:** a field type with no `parse_value` or `Base.parse` method, or a
+  `MethodError` inside a `parse_value` method, now propagates as a `MethodError`
+  instead of being reported as an invalid value with exit status 2.
 
 ## [0.2.0] - 2026-12-10
 

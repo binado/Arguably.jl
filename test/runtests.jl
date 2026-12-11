@@ -76,6 +76,39 @@ end
 @subcommands AliasedTool Inspect "export" => Required HTTPServer
 @subcommands SingleGroup Inspect
 
+@enum Level low high
+
+@command struct Optionals
+    "Maximum number of rows."
+    @option limit::Union{Nothing, Int} = nothing
+    "Minimum level."
+    @option level::Union{Nothing, Level} = nothing
+    @option separator::Char = ','
+end
+
+struct Unparseable
+    x::Int
+end
+
+@command struct UsesUnparseable
+    @positional value::Unparseable
+end
+
+struct Buggy
+    x::Int
+end
+Arguably.parse_value(::Type{Buggy}, text::AbstractString) = Buggy(text)  # wrong type: a MethodError
+
+@command struct UsesBuggy
+    @positional value::Buggy
+end
+
+@command struct QualifiedMarkers
+    Arguably.@positional path::String
+    Arguably.@option retries::Int = 1
+    Arguably.@flag dry_run::Bool
+end
+
 struct NotACommand
     x::Int
 end
@@ -102,7 +135,7 @@ throwing_handler(::ExportCatalog) = :ok
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
-    for sym in (Symbol("@command"), Symbol("@subcommands"))
+    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option", "@flag"))
         @test Base.isexported(Arguably, sym)
     end
 end
@@ -152,6 +185,50 @@ end
     end
     @test_throws Arguably.CLIError Arguably.parse(ChoicePositional, ["xml"])
     @test_throws Arguably.CLIError Arguably.parse(CustomChoices, ["--alignment", "center"])
+end
+
+@testset "Optional values and conversion" begin
+    parsed = Arguably.parse(Optionals, String[])
+    @test isnothing(parsed.limit) && isnothing(parsed.level)
+    @test parsed.separator == ','
+    parsed = Arguably.parse(Optionals, ["--limit", "3", "--level=high", "--separator", ";"])
+    @test parsed.limit == 3
+    @test parsed.level === high
+    @test parsed.separator == ';'
+    @test Arguably.choices(Union{Nothing, Level}) == ("low", "high")
+    help = Arguably.help(Optionals)
+    @test occursin("--limit <Int64>  Maximum number of rows.", help)
+    @test occursin("Minimum level. [possible values: \"low\", \"high\"]", help)
+    for (argv, message) in (
+            (["--limit", "x"], "invalid value \"x\" for --limit (expected Int64)"),
+            (["--level", "mid"], "invalid value \"mid\" for --level (expected one of: \"low\", \"high\")"),
+            (["--separator", "ab"], "invalid value \"ab\" for --separator (expected Char)"),
+        )
+        err = try
+            Arguably.parse(Optionals, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+    # A missing converter or a bug in one is a programming error, not bad input.
+    @test_throws MethodError Arguably.parse(UsesUnparseable, ["1"])
+    @test_throws MethodError Arguably.parse(UsesBuggy, ["1"])
+end
+
+@testset "Field markers" begin
+    parsed = Arguably.parse(QualifiedMarkers, ["here", "--retries=2", "--dry-run"])
+    @test parsed.path == "here" && parsed.retries == 2 && parsed.dry_run
+    for marker in ("@positional", "@option", "@flag")
+        err = try
+            Core.eval(Module(), Meta.parse("using Arguably; $marker x::Bool"))
+        catch err
+            err
+        end
+        @test err isa LoadError
+        @test err.error == ArgumentError("$marker can only mark a field inside an @command struct")
+    end
 end
 
 @testset "Help and errors" begin

@@ -133,7 +133,7 @@ function _command_help(io, T, program, theme)
             printstyled(io, "--no-", spelling[3:end]; bold = true)
         elseif spec.kind === :option
             print(io, " ")
-            printstyled(io, "<", fieldtype(T, spec.field), ">"; color = theme.highlight)
+            printstyled(io, "<", _value_type(fieldtype(T, spec.field)), ">"; color = theme.highlight)
         end
         print(io, "  ", spec.description)
         spec.kind === :option && _help_choices(io, fieldtype(T, spec.field))
