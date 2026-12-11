@@ -1,0 +1,12 @@
+[deps]
+Arguably = "5390b3fb-a76d-4048-847d-bdf1a10c8655"
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+DocumenterVitepress = "4710194d-e776-4893-9690-8d956a29c365"
+
+[sources]
+Arguably = {path = ".."}
+
+[compat]
+Documenter = "1.11"
+DocumenterVitepress = "0.3"
+julia = "1.11"
