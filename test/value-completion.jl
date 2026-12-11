@@ -1,3 +1,7 @@
+module CompletionValueTests
+
+using Arguably, Test
+
 @enum CompletionFormat json ndjson csv
 
 struct CompletionSpecial end
@@ -86,4 +90,6 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
             end
         end
     end
+end
+
 end
