@@ -102,6 +102,9 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
                 # A negative number is a positional, not a bundle.
                 @test Set(candidates("tool -1 path", "path", ["-1", "path"])) == Set(("path-directory", "path-file"))
                 @test Set(candidates("tool -- -v path", "path", ["--", "-v", "path"])) == Set(("path-directory", "path-file"))
+                # A positional starting with an alias letter is not a bundle.
+                @test Set(candidates("tool vendor path", "path", ["vendor", "path"])) == Set(("path-directory", "path-file"))
+                @test Set(candidates("tool kj path", "path", ["kj", "path"])) == Set(("path-directory", "path-file"))
             else
                 @test candidates("tool -kj", "-kj", ["-kj"]) == ["inline:-k", "json"]
                 @test candidates("tool -vkn", "-vkn", ["-vkn"]) == ["inline:-vk", "ndjson"]
@@ -109,6 +112,8 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
                 @test candidates("tool -vdpath", "-vdpath", ["-vdpath"]) == ["inline:-vd", "paths:-/-file"]
                 @test candidates("tool -1 path", "path", ["-1", "path"]) == ["paths:-file"]
                 @test candidates("tool -- -v path", "path", ["--", "-v", "path"]) == ["paths:-file"]
+                @test candidates("tool vendor path", "path", ["vendor", "path"]) == ["paths:-file"]
+                @test candidates("tool kj path", "path", ["kj", "path"]) == ["paths:-file"]
             end
             if shell === :bash
                 @test candidates("tool --kind=j", "j", ["--kind", "=", "j"]) == ["json"]

@@ -42,6 +42,10 @@ function completion(io::IO, T::Type, shell::Symbol; program = _kebab_case(nameof
     println(io, fn, "_short() {")
     print(
         io, raw"""
+            case "$1" in
+                -[!-]*) ;;
+                *) return 1 ;;
+            esac
             short_rest=${1#-}
             short_value=''
             case "$flag_letters$value_letters" in
