@@ -152,6 +152,16 @@ function _parse_subcommands(::Type{T}, group, argv, program) where {T}
     throw(CLIError("unknown command $(repr(name))"))
 end
 
+# Reject a second occurrence of an option slot. `name` is the spelling just read;
+# a flag set one way and then the other is a conflict rather than a repeat.
+function _throw_repeated(spec, previous, flag_value, name)
+    if spec.kind === :flag && previous != flag_value
+        positive = _option_name(spec.field)
+        throw(CLIError("option $positive and --no-$(positive[3:end]) conflict"))
+    end
+    throw(CLIError("option $name was given twice"))
+end
+
 function _parse_command(::Type{T}, argv, program) where {T}
     specs = command_spec(T)
     positional = findall(spec -> spec.kind === :positional, specs)
@@ -178,7 +188,7 @@ function _parse_command(::Type{T}, argv, program) where {T}
             name = first(pieces)
             idx, flag_value = get(options, name, (0, false))
             idx != 0 || throw(CLIError("unknown option $name"))
-            !isassigned(values, idx) || throw(CLIError("option $name was given twice"))
+            isassigned(values, idx) && _throw_repeated(specs[idx], values[idx], flag_value, name)
             if specs[idx].kind === :flag
                 length(pieces) == 1 || throw(CLIError("flag $name does not take a value"))
                 values[idx] = flag_value

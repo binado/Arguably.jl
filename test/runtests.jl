@@ -258,6 +258,27 @@ end
     @test_throws Arguably.CLIError Arguably.parse(Required, String[])
 end
 
+@testset "Repeated options" begin
+    conflict = "option --verbose and --no-verbose conflict"
+    for (argv, message) in (
+            (["--verbose", "--no-verbose"], conflict),
+            (["--no-verbose", "--verbose"], conflict),
+            (["--verbose", "--verbose"], "option --verbose was given twice"),
+            (["--no-verbose", "--no-verbose"], "option --no-verbose was given twice"),
+            (["--retries", "1", "--retries", "2"], "option --retries was given twice"),
+            (["--retries=1", "--retries=2"], "option --retries was given twice"),
+            (["--retries=1", "--retries", "2"], "option --retries was given twice"),
+        )
+        err = try
+            Arguably.parse(Inspect, ["a", "1", argv...])
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+end
+
 @testset "Subcommands" begin
     @test Arguably.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
     @test Arguably.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)
@@ -344,6 +365,11 @@ end
 
     @test Arguably.main(handler, CatalogTool, ["missing"]; program = "tool", out, err, color = :never) == 2
     @test occursin("tool: unknown command", String(take!(err)))
+
+    argv = ["inspect", "a", "1", "--no-verbose", "--verbose"]
+    @test Arguably.main(handler, CatalogTool, argv; program = "tool", out, err, color = :never) == 2
+    @test String(take!(err)) ==
+        "tool inspect: option --verbose and --no-verbose conflict\nTry 'tool inspect --help' for more information.\n"
 
     @test Arguably.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err, color = :never) == 2
     @test String(take!(err)) ==

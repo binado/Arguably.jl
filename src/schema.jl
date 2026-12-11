@@ -92,6 +92,7 @@ end
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens. The option is required unless a default is given; the
 default expression is evaluated on each parse where the option is absent.
+Giving the option more than once is an error; the last value does not win.
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -103,6 +104,10 @@ end
 
 Mark a Boolean switch inside an [`@command`](@ref) struct, set with `--name` and
 cleared with `--no-name`. The default is `false` unless specified.
+
+Each flag may be given at most once. Combining `--name` with `--no-name`, in either
+order, is reported as a conflict, and repeating either spelling is reported as given
+twice. Arguably deliberately does not let the last occurrence win.
 """
 macro flag(args...)
     return _misplaced_marker("@flag")

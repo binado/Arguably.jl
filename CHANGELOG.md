@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** a field type with no `parse_value` or `Base.parse` method, or a
   `MethodError` inside a `parse_value` method, now propagates as a `MethodError`
   instead of being reported as an invalid value with exit status 2.
+- Giving a flag together with its negation, such as `--push --no-push`, now
+  reports `option --push and --no-push conflict` instead of claiming that
+  `--no-push` was given twice. Repeating an option or flag stays an error: the
+  last occurrence deliberately does not win.
 
 ## [0.2.0] - 2026-12-10
 

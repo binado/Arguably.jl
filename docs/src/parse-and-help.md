@@ -35,6 +35,18 @@ Parsing returns the command without printing or running it. It throws
 to choose how to report them. A help request carries the generated text in
 `err.text`.
 
+## Give each option once
+
+Arguably rejects an option or flag given more than once instead of letting the
+last occurrence win, so a command line cannot silently override itself. A
+repeated option such as `--height 2 --height 3` fails with
+`option --height was given twice`. For a flag declared as `@flag push::Bool`,
+`--push --no-push` and `--no-push --push` fail with
+`option --push and --no-push conflict`, while `--push --push` reports
+`option --push was given twice`. `--height=2` counts the same as `--height 2`.
+A wrapper script that sets a default for a flag therefore cannot be overridden
+by passing the opposite spelling.
+
 ## Limit an argument to named choices
 
 Use a Julia enum for a finite list of accepted values. Member names are matched
