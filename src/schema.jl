@@ -3,6 +3,7 @@ struct ArgumentSpec
     kind::Symbol
     description::String
     default::Union{Nothing, Function}
+    env::Union{Nothing, String}
 end
 
 command_spec(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
@@ -75,7 +76,10 @@ Declare a command whose fields are marked with one of the following:
 - @option: named value (required unless a default is supplied);
 - @flag: Boolean switch with a default of false unless specified.
 
-A string immediately above a declaration becomes its CLI help text.
+A string immediately above a declaration becomes its CLI help text. An
+`@option` or `@flag` can name an environment fallback, e.g.
+`@option retries::Int = 3 env="APP_RETRIES"`. Explicit command-line values
+always take precedence.
 """
 macro command(definition)
     definition isa Expr && definition.head === :struct ||
@@ -102,9 +106,9 @@ macro command(definition)
             description, item = item.args[3], item.args[4]
         end
 
-        item isa Expr && item.head === :macrocall && length(item.args) == 3 ||
+        item isa Expr && item.head === :macrocall && length(item.args) in (3, 4) ||
             throw(ArgumentError("use @positional, @option or @flag for each field"))
-        marker, _, declaration = item.args
+        marker, _, declaration = item.args[1:3]
         if marker === Symbol("@positional")
             kind = :positional
         elseif marker === Symbol("@option")
@@ -113,6 +117,15 @@ macro command(definition)
             kind = :flag
         else
             throw(ArgumentError("unknown field marker: $marker"))
+        end
+        env = nothing
+        if length(item.args) == 4
+            binding = item.args[4]
+            kind !== :positional && binding isa Expr && binding.head === :(=) &&
+                length(binding.args) == 2 && binding.args[1] === :env &&
+                binding.args[2] isa String && occursin(r"^[a-zA-Z_][a-zA-Z0-9_]*\z", binding.args[2]) ||
+                throw(ArgumentError("expected env=\"NAME\" after an @option or @flag declaration"))
+            env = binding.args[2]
         end
         has_default = declaration isa Expr && declaration.head === :(=)
         field = has_default ? declaration.args[1] : declaration
@@ -147,7 +160,7 @@ macro command(definition)
         push!(
             specs.args, :(
                 $(GlobalRef(@__MODULE__, :ArgumentSpec))(
-                    $(QuoteNode(field_name)), $(QuoteNode(kind)), $description, $default,
+                    $(QuoteNode(field_name)), $(QuoteNode(kind)), $description, $default, $env,
                 )
             )
         )

@@ -53,15 +53,22 @@ function _convert_argument(T, text, label)
 end
 
 """
-    Arguably.parse(T, argv=ARGS; program=Arguably._kebab_case(nameof(T)))
+    Arguably.parse(T, argv=ARGS; program=Arguably._kebab_case(nameof(T)), defaults=nothing)
 
 Return a typed command without printing, exiting, or running it.
 Accepts a `@command` struct type or a `@subcommands` group type.
+
+Options and flags are resolved from the CLI, their declared environment variable,
+application-provided `defaults`, then the struct default, in that order. An empty
+environment variable is an explicit string value. Supply `defaults` as a
+`NamedTuple` or dictionary keyed by Julia field names (symbols or strings).
+For a group, pass a dictionary from command types to such entries. Values must
+already match the field type or be strings accepted by [`Arguably.parse_value`](@ref).
 Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested`](@ref) for `--help`.
 """
-function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
+function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), defaults = nothing) where {T}
     target = try
-        return _parse(T, argv, program)
+        return _parse(T, argv, program, defaults)
     catch err
         err isa _HelpTarget || rethrow()
         err
@@ -69,18 +76,18 @@ function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {
     throw(HelpRequested(help(target.command; program = target.program)))
 end
 
-function _parse(::Type{T}, argv, program) where {T}
+function _parse(::Type{T}, argv, program, defaults) where {T}
     group = subcommands(T)
     try
-        isnothing(group) || return _parse_subcommands(T, group, argv, program)
-        return _parse_command(T, argv, program)
+        isnothing(group) || return _parse_subcommands(T, group, argv, program, defaults)
+        return _parse_command(T, argv, program, defaults)
     catch err
         err isa CLIError && isnothing(err.program) || rethrow()
         throw(CLIError(err.message, string(program)))
     end
 end
 
-function _parse_subcommands(::Type{T}, group, argv, program) where {T}
+function _parse_subcommands(::Type{T}, group, argv, program, defaults) where {T}
     args = collect(argv)
     if isempty(args) || first(args) in ("-h", "--help")
         throw(_HelpTarget(T, string(program)))
@@ -88,13 +95,56 @@ function _parse_subcommands(::Type{T}, group, argv, program) where {T}
     name = first(args)
     for (subname, command) in group
         if subname == name
-            return _parse(command, @view(args[2:end]), "$program $subname")
+            if !isnothing(defaults)
+                defaults isa AbstractDict ||
+                    throw(ArgumentError("defaults for a subcommand group must be a dictionary keyed by command type"))
+                for key in keys(defaults)
+                    any(entry -> last(entry) === key, group) ||
+                        throw(ArgumentError("unknown command type in defaults: $(repr(key))"))
+                end
+            end
+            selected = isnothing(defaults) ? nothing : get(defaults, command, nothing)
+            return _parse(command, @view(args[2:end]), "$program $subname", selected)
         end
     end
     throw(CLIError("unknown command $(repr(name))"))
 end
 
-function _parse_command(::Type{T}, argv, program) where {T}
+# Resolve defaults only after scanning CLI tokens. When an explicit CLI value wins,
+# neither the environment nor the config value for that field is converted.
+function _config_defaults(specs, defaults)
+    isnothing(defaults) && return nothing
+    defaults isa Union{NamedTuple, AbstractDict} ||
+        throw(ArgumentError("defaults must be a NamedTuple or dictionary keyed by field name"))
+    result = Dict{Symbol, Any}()
+    for (key, value) in pairs(defaults)
+        key isa Union{Symbol, AbstractString} ||
+            throw(ArgumentError("defaults keys must be field names (symbols or strings)"))
+        name = Symbol(key)
+        any(spec -> spec.field === name && spec.kind !== :positional, specs) ||
+            throw(CLIError("unknown option or flag in defaults: $(repr(key))"))
+        haskey(result, name) && throw(CLIError("duplicate field in defaults: $name"))
+        result[name] = value
+    end
+    return result
+end
+
+function _convert_default(::Type{T}, raw, label, source) where {T}
+    raw isa T && return raw
+    if raw isa AbstractString
+        try
+            value = parse_value(T, raw)
+            value isa T && return value
+        catch err
+            err isa Union{CLIError, ArgumentError, DomainError, InexactError, OverflowError, MethodError} ||
+                rethrow()
+        end
+    end
+    # Defaults may hold credentials. Do not echo the value, even via a custom parser.
+    throw(CLIError("invalid $source for $label (expected $T)"))
+end
+
+function _parse_command(::Type{T}, argv, program, defaults) where {T}
     specs = command_spec(T)
     positional = findall(spec -> spec.kind === :positional, specs)
     options = Dict{String, Tuple{Int, Bool}}()
@@ -147,13 +197,20 @@ function _parse_command(::Type{T}, argv, program) where {T}
         end
         i += 1
     end
+    config = _config_defaults(specs, defaults)
     for (idx, spec) in pairs(specs)
         isassigned(values, idx) && continue
-        if isnothing(spec.default)
-            label = spec.kind === :positional ? string(spec.field) : _option_name(spec.field)
+        label = spec.kind === :positional ? string(spec.field) : _option_name(spec.field)
+        env = spec.env
+        if !isnothing(env) && haskey(ENV, env)
+            values[idx] = _convert_default(fieldtype(T, idx), ENV[env], label, "value from environment variable $env")
+        elseif !isnothing(config) && haskey(config, spec.field)
+            values[idx] = _convert_default(fieldtype(T, idx), config[spec.field], label, "configuration default")
+        elseif isnothing(spec.default)
             throw(CLIError("missing required argument $label"))
+        else
+            values[idx] = spec.default()
         end
-        values[idx] = spec.default()
     end
     return T(values...)
 end

@@ -322,6 +322,80 @@ end
     @test isnothing(Arguably.CLIError("custom").program)
 end
 
+@command struct Configured
+    "Scale to use."
+    @option scale::Int = 3 env = "ARGUABLY_TEST_DEFAULT_SCALE"
+    @option output::String env = "ARGUABLY_TEST_DEFAULT_OUTPUT"
+    @option key::Key = Key("fallback") env = "ARGUABLY_TEST_DEFAULT_KEY"
+    @flag verbose::Bool = false env = "ARGUABLY_TEST_DEFAULT_VERBOSE"
+end
+
+@subcommands ConfigGroup "run" => Configured Required
+
+@testset "Environment and config defaults" begin
+    vars = (
+        "ARGUABLY_TEST_DEFAULT_SCALE" => nothing,
+        "ARGUABLY_TEST_DEFAULT_OUTPUT" => nothing,
+        "ARGUABLY_TEST_DEFAULT_KEY" => nothing,
+        "ARGUABLY_TEST_DEFAULT_VERBOSE" => nothing,
+    )
+    withenv(vars...) do
+        @test_throws Arguably.CLIError Arguably.parse(Configured, String[])
+        cmd = Arguably.parse(Configured, ["--output=cli"]; defaults = (output = "cfg",))
+        @test (cmd.scale, cmd.output, cmd.key.text, cmd.verbose) == (3, "cli", "fallback", false)
+        config = Dict("scale" => "4", "output" => "cfg", "key" => "config", "verbose" => true)
+        cmd = Arguably.parse(Configured, String[]; defaults = config)
+        @test (cmd.scale, cmd.output, cmd.key.text, cmd.verbose) == (4, "cfg", "CONFIG", true)
+        typed = Arguably.parse(Configured, String[]; defaults = (key = Key("typed"), output = "cfg"))
+        @test typed.key.text == "typed"
+
+        group = Dict(Configured => config, Required => (output_file = "other",))
+        @test Arguably.parse(ConfigGroup, ["run"]; defaults = group).output == "cfg"
+        @test Arguably.parse(ConfigGroup, ["required"]; defaults = group).output_file == "other"
+        @test Arguably.parse(ConfigGroup, ["run", "--no-verbose"]; defaults = group).verbose === false
+        @test_throws Arguably.CLIError Arguably.parse(Configured, String[]; defaults = (typo = "oops",))
+        @test_throws Arguably.CLIError Arguably.parse(Configured, String[]; defaults = Dict(:scale => 1, "scale" => 2))
+        @test_throws Arguably.CLIError Arguably.parse(Inspect, ["x", "1"]; defaults = (catalog = "not-an-option",))
+
+        withenv(
+            "ARGUABLY_TEST_DEFAULT_SCALE" => "5",
+            "ARGUABLY_TEST_DEFAULT_OUTPUT" => "",
+            "ARGUABLY_TEST_DEFAULT_KEY" => "env",
+            "ARGUABLY_TEST_DEFAULT_VERBOSE" => "true",
+        ) do
+            cmd = Arguably.parse(Configured, String[]; defaults = config)
+            @test (cmd.scale, cmd.output, cmd.key.text, cmd.verbose) == (5, "", "ENV", true)
+            cmd = Arguably.parse(Configured, ["--scale=6", "--output=cli", "--no-verbose"]; defaults = config)
+            @test (cmd.scale, cmd.output, cmd.key.text, cmd.verbose) == (6, "cli", "ENV", false)
+        end
+
+        withenv("ARGUABLY_TEST_DEFAULT_SCALE" => "secret-example") do
+            log = IOBuffer()
+            status = Arguably.main(
+                _ -> error("handler should not run"), Configured, String[];
+                defaults = config, err = log, color = :never,
+            )
+            diagnostic = String(take!(log))
+            @test status == 2
+            @test occursin("environment variable ARGUABLY_TEST_DEFAULT_SCALE", diagnostic)
+            @test occursin("--scale", diagnostic)
+            @test !occursin("secret-example", diagnostic)
+            @test Arguably.parse(Configured, ["--scale=7"]; defaults = config).scale == 7
+            @test_throws Arguably.HelpRequested Arguably.parse(Configured, ["--help"]; defaults = config)
+        end
+        log = IOBuffer()
+        status = Arguably.main(
+            _ -> error("handler should not run"), Configured, String[];
+            defaults = (scale = "secret-config-example",), err = log, color = :never,
+        )
+        diagnostic = String(take!(log))
+        @test status == 2
+        @test occursin("configuration default for --scale", diagnostic)
+        @test !occursin("secret-config-example", diagnostic)
+        @test occursin("[env: ARGUABLY_TEST_DEFAULT_SCALE]", Arguably.help(Configured))
+    end
+end
+
 @testset "Handler exit status" begin
     project = joinpath(@__DIR__, "..")
     script = """
@@ -344,7 +418,10 @@ end
     example = joinpath(@__DIR__, "..", "examples", "sync.jl")
     project = joinpath(@__DIR__, "..")
 
-    function run_example(args; force_color = nothing, custom_theme = false)
+    function run_example(
+            args; force_color = nothing, custom_theme = false, retries = nothing,
+            push_enabled = nothing, use_config = false,
+        )
         out, err = Pipe(), Pipe()
         # Base.julia_cmd() can inherit --color=yes from the test runner.
         julia = `$(Base.julia_cmd()) --color=auto --startup-file=no --project=$project`
@@ -354,10 +431,19 @@ end
             exit(Arguably.main(handle, Checkout, ARGS; theme))
             """
             `$julia -L $example -e $script -- $args`
+        elseif use_config
+            script = """
+            defaults = Dict(Sync => (retries = 8, push = true))
+            exit(Arguably.main(handle, Checkout, ARGS; defaults))
+            """
+            `$julia -L $example -e $script -- $args`
         else
             `$julia $example $args`
         end
-        cmd = addenv(cmd, "NO_COLOR" => nothing, "FORCE_COLOR" => force_color)
+        cmd = addenv(
+            cmd, "NO_COLOR" => nothing, "FORCE_COLOR" => force_color,
+            "ARGUABLY_CHECKOUT_RETRIES" => retries, "ARGUABLY_CHECKOUT_PUSH" => push_enabled,
+        )
         proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
         close(out.in)
         close(err.in)
@@ -374,6 +460,17 @@ end
     @test res_sync.code == 0
     @test strip(res_sync.out) == "path=. retries=2 push=true"
     @test isempty(res_sync.err)
+
+    for (args, retries, push_enabled, expected) in (
+            (["sync", "."], nothing, nothing, "path=. retries=8 push=true"),
+            (["sync", "."], "7", "false", "path=. retries=7 push=false"),
+            (["sync", ".", "--no-push", "--retries=2"], "7", "true", "path=. retries=2 push=false"),
+        )
+        result = run_example(args; retries, push_enabled, use_config = true)
+        @test result.code == 0
+        @test strip(result.out) == expected
+        @test isempty(result.err)
+    end
 
     res_err = run_example(["unknown"])
     @test res_err.code == 2
