@@ -19,6 +19,7 @@ Arguably.parse
 Arguably.help
 Arguably.main
 Arguably.parse_value
+Arguably.choices
 ```
 
 ## Exceptions
