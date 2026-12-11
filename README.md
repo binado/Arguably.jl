@@ -118,9 +118,9 @@ julia --project=docs docs/make.jl
 Serve `docs/build/1` with a local static web server to browse the generated pages.
 
 The Documentation workflow also builds the site on pull requests. To publish
-from `main` and version tags, configure a write-enabled deploy key with its
-private key stored as the `DOCUMENTER_KEY` Actions secret. Set GitHub Pages to
-deploy from the root of the `gh-pages` branch after the first deployment.
+from `main` and version tags, set up a [write-enabled deploy key](https://documenter.juliadocs.org/stable/man/hosting/#ssh-deploy-keys). Store the Base64-encoded private key as the
+`DOCUMENTER_KEY` Actions secret. After the first deployment, set GitHub Pages
+to deploy from the root of the `gh-pages` branch.
 
 ## License
 
