@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented, exported `@positional`, `@option` and `@flag` macros. Used outside
   `@command` they throw a clear error, and `Arguably.@option` and the like are
   accepted inside it.
+- Short aliases for options and flags, declared with a trailing `short='o'`.
+  They accept `-o value`, `-ovalue` and bundles such as `-vq` and `-vo value`,
+  appear in help as `-o, --output`, and are completed by the Bash and Zsh scripts.
 
 ### Changed
 

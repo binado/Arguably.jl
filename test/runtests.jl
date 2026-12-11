@@ -128,6 +128,33 @@ struct NotACommand
     x::Int
 end
 
+"Fetch a resource."
+@command struct Fetch
+    "Resource to fetch."
+    @positional source::String
+    "Write output to a file."
+    @option output::String = "-" short = 'o'
+    "Nesting level."
+    @option level::Int = 0 short = 'l'
+    "Print progress."
+    @flag verbose::Bool short = 'v'
+    @flag quiet::Bool short = 'q'
+    "Number of attempts."
+    @option retries::Int = 1
+    "Tags to attach."
+    @option tags::Vector{String} short = 't'
+end
+
+@command struct ShortFlag
+    @flag verbose::Bool short = 'v'
+end
+
+@command struct ShortOption
+    @option version::OutputFormat = json short = 'v'
+end
+
+@subcommands ShortTool "flag" => ShortFlag "option" => ShortOption
+
 @command struct _Hidden end
 
 module ImportedCommands
@@ -324,6 +351,149 @@ end
         end
         @test err isa Arguably.CLIError
         @test err.message == message
+    end
+end
+
+@testset "Short aliases" begin
+    parse_fetch(argv...) = Arguably.parse(Fetch, collect(argv))
+    function fetch_error(argv...)
+        return try
+            parse_fetch(argv...)
+        catch err
+            err
+        end
+    end
+
+    parsed = parse_fetch("src")
+    @test parsed.output == "-" && parsed.level == 0 && !parsed.verbose && !parsed.quiet
+    @test parse_fetch("-o", "out.txt", "src").output == "out.txt"
+    @test parse_fetch("-oout.txt", "src").output == "out.txt"
+    @test parse_fetch("src", "-o--").output == "--"
+    @test parse_fetch("-o-", "src").output == "-"
+    @test parse_fetch("-v", "src").verbose
+    for argv in (["-vq", "src"], ["-qv", "src"], ["-v", "-q", "src"], ["-v", "--quiet", "src"])
+        parsed = Arguably.parse(Fetch, argv)
+        @test parsed.verbose && parsed.quiet
+    end
+    for argv in (["-vo", "out", "src"], ["-voout", "src"], ["-vqoout", "src"], ["src", "-qvo", "out"])
+        parsed = Arguably.parse(Fetch, argv)
+        @test parsed.verbose && parsed.output == "out"
+    end
+    # The value of a short option is the rest of the bundle, letters included.
+    @test parse_fetch("-ovq", "src").output == "vq"
+    @test !parse_fetch("-ovq", "src").verbose
+
+    # Negative numbers stay positionals and values.
+    @test parse_fetch("-1").source == "-1"
+    @test parse_fetch("-.5").source == "-.5"
+    @test parse_fetch("-l", "-3", "src").level == -3
+    @test parse_fetch("-l-3", "src").level == -3
+    @test parse_fetch("-vl-3", "src").level == -3
+    @test parse_fetch("-o", "-2", "-v", "src").output == "-2"
+    @test parse_fetch("--", "-v").source == "-v"
+
+    # Help stays reserved, also inside a bundle.
+    @test_throws Arguably.HelpRequested parse_fetch("-h")
+    @test_throws Arguably.HelpRequested parse_fetch("-vh")
+    @test_throws Arguably.HelpRequested parse_fetch("src", "-hv")
+
+    # Either spelling reaches the duplicate check, and diagnostics use the long spelling.
+    twice = "option --verbose was given twice"
+    conflict = "option --verbose and --no-verbose conflict"
+    for (argv, message) in (
+            (["-v", "-v", "src"], twice), (["-vv", "src"], twice), (["-v", "--verbose", "src"], twice),
+            (["--verbose", "-v", "src"], twice), (["-v", "--no-verbose", "src"], conflict),
+            (["--no-verbose", "-v", "src"], conflict), (["-qv", "--no-verbose", "src"], conflict),
+            (["-o", "a", "--output", "b", "src"], "option --output was given twice"),
+            (["-oa", "-ob", "src"], "option --output was given twice"),
+        )
+        err = fetch_error(argv...)
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+
+    # A repeatable vector option collects through either spelling.
+    @test parse_fetch("src").tags == String[]
+    @test parse_fetch("-t", "a", "-t", "b", "src").tags == ["a", "b"]
+    @test parse_fetch("-ta", "-tb", "src").tags == ["a", "b"]
+    @test parse_fetch("-vta", "--tags", "b", "-t", "c", "src").tags == ["a", "b", "c"]
+
+    for (argv, message) in (
+            (["-x"], "unknown option -x; use -- before a positional starting with -"),
+            (["-xv"], "unknown option -xv; use -- before a positional starting with -"),
+            (["-vx", "src"], "unknown option -x in -vx"),
+            (["-v=1", "src"], "unknown option -= in -v=1"),
+            (["src", "-o"], "missing value for --output"),
+            (["src", "-vo"], "missing value for --output"),
+            (["-o", "--verbose", "src"], "missing value for --output"),
+            (["-o", "-h", "src"], "missing value for --output"),
+            (["-lx", "src"], "invalid value \"x\" for --level (expected Int64)"),
+            (["-r", "2", "src"], "unknown option -r; use -- before a positional starting with -"),
+        )
+        err = fetch_error(argv...)
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+
+    help = Arguably.help(Fetch)
+    @test occursin("\n  -o, --output <String>  Write output to a file.\n", help)
+    @test occursin("\n  -v, --verbose / --no-verbose  Print progress.\n", help)
+    @test occursin("\n  -q, --quiet / --no-quiet  \n", help)
+    @test occursin("\n  --retries <Int64>  Number of attempts.\n", help)
+    @test occursin("\n  -t, --tags <String>...  Tags to attach.\n", help)
+    @test occursin("\n  -h, --help  Show this help.\n", help)
+
+    # Aliases belong to each command schema.
+    @test Arguably.parse(ShortTool, ["flag", "-v"]).verbose
+    @test Arguably.parse(ShortTool, ["option", "-v", "csv"]).version === csv
+    @test Arguably.parse(ShortTool, ["option", "-vcsv"]).version === csv
+    @test_throws Arguably.CLIError Arguably.parse(ShortTool, ["-v", "flag"])
+    @test_throws Arguably.CLIError Arguably.parse(ShortTool, ["flag", "-v", "csv"])
+
+    out, err = IOBuffer(), IOBuffer()
+    received = Any[]
+    handler = Base.Fix1(push!, received)
+    @test Arguably.main(handler, Fetch, ["-vqoout", "src"]; out, err, color = :never) == 0
+    @test only(received).output == "out"
+    for (argv, message) in (
+            (["-x"], "unknown option -x; use -- before a positional starting with -"),
+            (["-vx"], "unknown option -x in -vx"),
+            (["src", "-o"], "missing value for --output"),
+        )
+        @test Arguably.main(handler, Fetch, argv; out, err, color = :never) == 2
+        @test String(take!(err)) == "fetch: $message\nTry 'fetch --help' for more information.\n"
+        @test isempty(take!(out))
+    end
+    @test Arguably.main(handler, Fetch, ["-vh"]; out, err, color = :never) == 0
+    @test String(take!(out)) == help
+    @test isempty(take!(err))
+    @test length(received) == 1
+
+    function declaration_error(fields)
+        code = "using Arguably; @command struct BadShort\n$fields\nend"
+        return try
+            Core.eval(Module(), Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+    letter_error(value) = ArgumentError("short alias must be an ASCII letter such as short='o', got $value")
+    for (fields, expected) in (
+            ("@flag help_me::Bool short='h'", ArgumentError("duplicate or reserved option -h")),
+            ("@option a::Int short='o'\n@flag b::Bool short='o'", ArgumentError("duplicate or reserved option -o")),
+            ("@option a::Int short='A'\n@flag b::Bool short='a'", nothing),
+            ("@option a::Int short='1'", letter_error("'1'")),
+            ("@option a::Int short=\"a\"", letter_error("\"a\"")),
+            ("@option a::Int short='é'", letter_error("'é'")),
+            ("@option a::Int short='-'", letter_error("'-'")),
+            ("@positional a::Int short='a'", ArgumentError("positional arguments cannot have a short alias")),
+            ("@option a::Int short='a' short='b'", ArgumentError("short alias given twice")),
+            ("@option a::Int long='a'", ArgumentError("unknown field setting: long = 'a'")),
+            ("@flag a::Bool = true short='a'", nothing),
+            ("Arguably.@option a::Int short='a'", nothing),
+        )
+        @test declaration_error(fields) == expected
     end
 end
 
@@ -589,6 +759,17 @@ end
     @test res_sync.code == 0
     @test strip(res_sync.out) == "path=. retries=2 push=true"
     @test isempty(res_sync.err)
+
+    res_short = run_example(["sync", ".", "-pr2"])
+    @test res_short.code == 0
+    @test strip(res_short.out) == "path=. retries=2 push=true"
+    @test isempty(res_short.err)
+    @test occursin("  -r, --retries <Int64>  Maximum number of retries.", run_example(["sync", "-h"]).out)
+
+    res_short_err = run_example(["sync", ".", "-p", "-r"])
+    @test res_short_err.code == 2
+    @test isempty(res_short_err.out)
+    @test res_short_err.err == "checkout sync: missing value for --retries\nTry 'checkout sync --help' for more information.\n"
 
     res_err = run_example(["unknown"])
     @test res_err.code == 2

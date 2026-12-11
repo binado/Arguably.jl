@@ -127,6 +127,10 @@ function _command_help(io, T, program, theme)
     for spec in options
         spelling = _option_name(spec.field)
         print(io, "  ")
+        if !isnothing(spec.short)
+            printstyled(io, "-", spec.short; bold = true)
+            print(io, ", ")
+        end
         printstyled(io, spelling; bold = true)
         if spec.kind === :flag
             print(io, " / ")

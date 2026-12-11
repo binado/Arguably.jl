@@ -70,6 +70,20 @@
                 end
             end
         end
+        # Aliases are completed per subcommand.
+        mktemp() do path, io
+            Arguably.completion(io, ShortTool, shell; program = "tool")
+            flush(io)
+            for (words, expected) in (
+                    (["flag", "-"], ["-h", "--help", "-v", "--verbose", "--no-verbose"]),
+                    (["flag", "-v", "-"], ["-h", "--help", "-v", "--verbose", "--no-verbose"]),
+                    (["option", "-"], ["-h", "--help", "-v", "--version"]),
+                    (["option", "-v", ""], ["json", "csv"]),
+                    (["option", "-v", "json", "-"], ["-h", "--help", "-v", "--version"]),
+                )
+                @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
+            end
+        end
         mktemp() do path, io
             Arguably.completion(io, Inspect, shell; program = "tool")
             flush(io)

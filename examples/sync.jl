@@ -5,9 +5,9 @@ using Arguably
     "Path to the local checkout."
     @positional path::String
     "Maximum number of retries."
-    @option retries::Int = 3
+    @option retries::Int = 3 short = 'r'
     "Enable push mode."
-    @flag push::Bool = false
+    @flag push::Bool = false short = 'p'
 end
 
 "Show the checkout path."

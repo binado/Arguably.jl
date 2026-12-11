@@ -50,6 +50,44 @@ by passing the opposite spelling.
 The exception is an option declared as a `Vector`, which collects every
 occurrence; see [Repeat an option](@ref).
 
+## Add short aliases
+
+Add `short='x'` after an option or flag declaration to accept a one-letter
+alias. Continue in the same REPL:
+
+```@example parse
+"Fetch a resource."
+@command struct Fetch
+    "Resource to fetch."
+    @positional source::String
+
+    "Write output to a file."
+    @option output::String = "-" short = 'o'
+
+    "Print progress."
+    @flag verbose::Bool short = 'v'
+
+    "Suppress warnings."
+    @flag quiet::Bool short = 'q'
+end
+
+cmd = Arguably.parse(Fetch, ["-vqo", "out.txt", "data.csv"])
+println((cmd.output, cmd.verbose, cmd.quiet))
+print(Arguably.help(Fetch))
+```
+
+An option accepts its value as the next argument, `-o out.txt`, or attached,
+`-oout.txt`. Short flags can be bundled, so `-vq` means `-v -q`, and the last
+letter of a bundle may take a value, as in `-vo out.txt` or `-voout.txt`. A flag
+has no short form that clears it; use `--no-verbose` for that.
+
+An alias must be an ASCII letter other than `h`, which is reserved for help, and
+unique within its command. Digits are not allowed, so negative numbers such as
+`-1` remain positionals and values. Each subcommand has its own aliases. The
+rules in [Give each option once](@ref) apply whichever spelling is used, so
+`-v --no-verbose` is a conflict and diagnostics name the long spelling. A
+`Vector` option with an alias collects `-t a -t b` and `-ta -tb` alike.
+
 ## Limit an argument to named choices
 
 Use a Julia enum for a finite list of accepted values. Member names are matched
