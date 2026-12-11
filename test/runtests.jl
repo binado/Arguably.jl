@@ -372,6 +372,9 @@ end
         @test isempty(getproperty(styled, stream === :out ? :err : :out))
         @test !occursin("\e[", getproperty(plain, stream))
         @test occursin("\e[", getproperty(styled, stream))
+        if stream === :err
+            @test occursin("\e[91m", styled.err)
+        end
         @test replace(getproperty(styled, stream), r"\e\[[0-9;]*m" => "") == getproperty(plain, stream)
     end
 
