@@ -132,8 +132,13 @@ function _command_help(io, T, program, theme)
             print(io, " / ")
             printstyled(io, "--no-", spelling[3:end]; bold = true)
         elseif spec.kind === :option
+            field_type = fieldtype(T, spec.field)
+            repeated = _is_repeated(spec, field_type)
             print(io, " ")
-            printstyled(io, "<", _value_type(fieldtype(T, spec.field)), ">"; color = theme.highlight)
+            printstyled(
+                io, "<", repeated ? eltype(field_type) : _value_type(field_type), ">", repeated ? "..." : "";
+                color = theme.highlight
+            )
         end
         print(io, "  ", spec.description)
         spec.kind === :option && _help_choices(io, fieldtype(T, spec.field))

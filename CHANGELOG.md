@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Optional `Union{Nothing, T}` arguments, parsed as `T`.
 - `Char` arguments, which accept a single character.
+- Repeatable `AbstractVector{T}` options: each `--name value` is parsed as `T`
+  and appended, the default is an empty vector, help shows `--name <T>...`, and
+  `choices` and shell completion use the element type.
 - Documented, exported `@positional`, `@option` and `@flag` macros. Used outside
   `@command` they throw a clear error, and `Arguably.@option` and the like are
   accepted inside it.

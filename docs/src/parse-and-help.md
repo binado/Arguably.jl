@@ -47,6 +47,9 @@ repeated option such as `--height 2 --height 3` fails with
 A wrapper script that sets a default for a flag therefore cannot be overridden
 by passing the opposite spelling.
 
+The exception is an option declared as a `Vector`, which collects every
+occurrence; see [Repeat an option](@ref).
+
 ## Limit an argument to named choices
 
 Use a Julia enum for a finite list of accepted values. Member names are matched
@@ -86,6 +89,27 @@ end
 println(Arguably.parse(Head, String[]).lines)
 println(Arguably.parse(Head, ["--lines", "5"]).lines)
 ```
+
+## Repeat an option
+
+Declare an option as `Vector{T}` to accept it more than once. Each occurrence
+parses one value as `T` and appends it. Without an explicit default, the option
+defaults to an empty vector; values given on the command line replace the
+default. Help marks the option with `...`, and an enum element type lists its
+choices. Continue in the same REPL:
+
+```@example parse
+@command struct Tag
+    "Label to attach; repeat to add more."
+    @option labels::Vector{String}
+end
+
+println(Arguably.parse(Tag, ["--labels", "draft", "--labels=urgent"]).labels)
+print(Arguably.help(Tag))
+```
+
+Each occurrence takes a single value, so pass `--labels a --labels b` rather
+than `--labels a b`.
 
 ## Accept a custom argument type
 
