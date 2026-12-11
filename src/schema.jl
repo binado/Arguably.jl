@@ -67,6 +67,12 @@ function _check_group_name(mod::Module, name::Symbol)
     throw(ArgumentError("$name is already defined; @subcommands needs a new name for the group"))
 end
 
+# A repeatable option defaults to an empty vector; other fields have no default.
+# The field type is only known once the declaration is evaluated, so this is
+# called from the generated `command_spec` method.
+_implicit_default(::Type) = nothing
+_implicit_default(::Type{V}) where {V <: AbstractVector} = () -> eltype(V)[]
+
 const _FIELD_MARKERS = (positional = Symbol("@positional"), option = Symbol("@option"), flag = Symbol("@flag"))
 
 # `@command` reads the field markers from the unexpanded struct body, so these
@@ -93,6 +99,10 @@ Mark a named `--name value` argument inside an [`@command`](@ref) struct. Unders
 in `name` become hyphens. The option is required unless a default is given; the
 default expression is evaluated on each parse where the option is absent.
 Giving the option more than once is an error; the last value does not win.
+
+The exception is an option whose type is an `AbstractVector{T}`, which may be
+repeated: each `--name value` parses `value` as `T` and appends it, replacing the
+default. Without an explicit default, it defaults to an empty vector.
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -187,6 +197,8 @@ macro command(definition)
             :(() -> $(declaration.args[2]))
         elseif kind === :flag
             :(() -> false)
+        elseif kind === :option
+            :($(GlobalRef(@__MODULE__, :_implicit_default))($field_type))
         else
             nothing
         end

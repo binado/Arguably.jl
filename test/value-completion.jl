@@ -13,6 +13,7 @@ Arguably.choices(::Type{CompletionSpecial}) = ("has space", "dollar\$literal", "
     @option kind::CompletionFormat = json
     @option destination::String
     @option special::CompletionSpecial
+    @option formats::Vector{CompletionFormat}
     @flag verbose::Bool
 end
 
@@ -73,9 +74,14 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
             @test candidates("tool --special d", "d", ["--special", "d"]) == ["dollar\$literal"]
             @test candidates("tool --special h", "h", ["--special", "h"]) == ["has space"]
             @test candidates("tool --v", "--v", ["--v"]) == ["--verbose"]
+            # A repeated option completes its element choices on each occurrence.
+            @test candidates("tool --formats j", "j", ["--formats", "j"]) == ["json"]
+            @test candidates("tool --formats json --formats n", "n", ["--formats", "json", "--formats", "n"]) == ["ndjson"]
+            @test candidates("tool --formats json --f", "--f", ["--formats", "json", "--f"]) == ["--formats"]
             if shell === :bash
                 @test candidates("tool --kind=j", "j", ["--kind", "=", "j"]) == ["json"]
                 @test candidates("tool --kind=", "", ["--kind", "="]) == ["json", "ndjson", "csv"]
+                @test candidates("tool --formats=csv --formats=n", "n", ["--formats", "=", "csv", "--formats", "=", "n"]) == ["ndjson"]
                 # Readline can be configured not to split at '='.
                 @test candidates("tool --kind=j", "--kind=j", ["--kind=j"]) == ["--kind=json"]
                 @test candidates("tool --destination=path", "path", ["--destination", "=", "path"]) == ["path-directory"]
@@ -84,6 +90,7 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
             else
                 @test candidates("tool --kind=j", "j", ["--kind=j"]) == ["inline:--kind=", "json"]
                 @test candidates("tool --kind=", "", ["--kind="]) == ["inline:--kind=", "json", "ndjson", "csv"]
+                @test candidates("tool --formats=csv --formats=n", "n", ["--formats=csv", "--formats=n"]) == ["inline:--formats=", "ndjson"]
                 @test candidates("tool --destination=path", "path", ["--destination=path"]) == ["inline:--destination=", "paths:-/-file"]
                 @test candidates("tool --destination path", "path", ["--destination", "path"]) == ["paths:-/-file"]
                 @test candidates("tool json path", "path", ["json", "path"]) == ["paths:-file"]

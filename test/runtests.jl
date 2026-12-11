@@ -86,6 +86,17 @@ end
     @option separator::Char = ','
 end
 
+"Build artifacts."
+@command struct Repeated
+    "Tag to attach."
+    @option tags::Vector{String}
+    "Port to expose."
+    @option ports::AbstractVector{Int} = [80, 443]
+    "Output encoding."
+    @option formats::Vector{OutputFormat}
+    @option name::String = "build"
+end
+
 @command struct Anything
     @option value::Any = nothing
 end
@@ -225,6 +236,43 @@ end
     # A missing converter or a bug in one is a programming error, not bad input.
     @test_throws MethodError Arguably.parse(UsesUnparseable, ["1"])
     @test_throws MethodError Arguably.parse(UsesBuggy, ["1"])
+end
+
+@testset "Repeatable vector options" begin
+    parsed = Arguably.parse(Repeated, String[])
+    @test parsed.tags == String[] && parsed.tags isa Vector{String}
+    @test parsed.ports == [80, 443]
+    @test parsed.formats == OutputFormat[]
+    # A fresh vector on each parse, so callers may mutate it.
+    @test Arguably.parse(Repeated, String[]).tags !== parsed.tags
+    parsed = Arguably.parse(Repeated, ["--tags", "a", "--tags=b", "--ports", "8080", "--tags", "a"])
+    @test parsed.tags == ["a", "b", "a"]
+    # Given values replace the default rather than extend it.
+    @test parsed.ports == [8080]
+    parsed = Arguably.parse(Repeated, ["--formats=csv", "--formats", "json"])
+    @test parsed.formats == [csv, json]
+    @test Arguably.choices(Vector{OutputFormat}) == ("json", "csv")
+    @test Arguably.choices(AbstractVector{OutputFormat}) == ("json", "csv")
+    @test Arguably.choices(Vector{String}) === ()
+    help = Arguably.help(Repeated)
+    @test occursin("--tags <String>...  Tag to attach.\n", help)
+    @test occursin("--ports <Int64>...  Port to expose.\n", help)
+    @test occursin("--formats <OutputFormat>...  Output encoding. [possible values: \"json\", \"csv\"]\n", help)
+    @test !occursin("(required)", help)
+    for (argv, message) in (
+            (["--ports", "80", "--ports", "x"], "invalid value \"x\" for --ports (expected Int64)"),
+            (["--formats", "xml"], "invalid value \"xml\" for --formats (expected one of: \"json\", \"csv\")"),
+            (["--tags"], "missing value for --tags"),
+            (["--name", "a", "--name", "b"], "option --name was given twice"),
+        )
+        err = try
+            Arguably.parse(Repeated, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
 end
 
 @testset "Field markers" begin

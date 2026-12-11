@@ -37,7 +37,8 @@ _option_name(field::Symbol) = "--" * replace(string(field), '_' => '-')
 
 Return a tuple of accepted CLI spellings for an argument of type `T`. For
 a concrete Julia `@enum`, these are the case-sensitive member names in
-declaration order. The default for other types is an empty tuple, meaning
+declaration order. An `AbstractVector{T}` or `Union{Nothing, T}` type lists
+the choices of `T`. The default for other types is an empty tuple, meaning
 the set is not listed.
 
 You may extend this for your own type alongside
@@ -51,11 +52,17 @@ choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances
 # `Nothing <: T` detects that case, where there is no narrower type to forward to.
 choices(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? () : choices(T)
 
+# An `AbstractVector{T}` option is repeatable and lists the choices of `T`.
+choices(::Type{V}) where {V <: AbstractVector} = choices(eltype(V))
+
 _format_choices(accepted) = join(map(repr, accepted), ", ")
 
 # The type a value is parsed as: an optional `Union{Nothing, T}` field takes a `T`.
 _value_type(::Type{T}) where {T} = T
 _value_type(::Type{Union{Nothing, T}}) where {T} = T
+
+# Whether each occurrence of an option appends one element instead of setting the value.
+_is_repeated(spec, ::Type{F}) where {F} = spec.kind === :option && F <: AbstractVector
 
 """
     Arguably.parse_value(T, text)
@@ -188,7 +195,9 @@ function _parse_command(::Type{T}, argv, program) where {T}
             name = first(pieces)
             idx, flag_value = get(options, name, (0, false))
             idx != 0 || throw(CLIError("unknown option $name"))
-            isassigned(values, idx) && _throw_repeated(specs[idx], values[idx], flag_value, name)
+            field_type = fieldtype(T, idx)
+            repeated = _is_repeated(specs[idx], field_type)
+            !repeated && isassigned(values, idx) && _throw_repeated(specs[idx], values[idx], flag_value, name)
             if specs[idx].kind === :flag
                 length(pieces) == 1 || throw(CLIError("flag $name does not take a value"))
                 values[idx] = flag_value
@@ -202,7 +211,13 @@ function _parse_command(::Type{T}, argv, program) where {T}
                     end
                     args[i]
                 end
-                values[idx] = _convert_argument(fieldtype(T, idx), value, name)
+                if repeated
+                    element_type = eltype(field_type)
+                    isassigned(values, idx) || (values[idx] = element_type[])
+                    push!(values[idx], _convert_argument(element_type, value, name))
+                else
+                    values[idx] = _convert_argument(field_type, value, name)
+                end
             end
         else
             if !stop_options && startswith(arg, '-') && arg != "-" && !occursin(r"^-(?:\d|\.\d)", arg)
