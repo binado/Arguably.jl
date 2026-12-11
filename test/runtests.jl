@@ -72,7 +72,7 @@ throwing_handler(::Inspect) = error("boom")
 throwing_handler(::ExportCatalog) = :ok
 
 @testset "Public API" begin
-    for sym in (:CLIError, :HelpRequested, :help, :main, :parse, :parse_value)
+    for sym in (:CLIError, :ColorTheme, :HelpRequested, :help, :main, :parse, :parse_value)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
@@ -270,6 +270,12 @@ end
         end
     end
 
+    theme = Arguably.ColorTheme(highlight = :magenta, error = :yellow)
+    Arguably.help(buffer, Inspect; program = "tool inspect", color = :always, theme)
+    @test occursin("\e[35m", String(take!(buffer)))
+    Arguably.help(styled, Inspect; program = "tool inspect", color = :never, theme)
+    @test String(take!(buffer)) == child_help
+
     group_help = Arguably.help(CatalogTool)
     for (no_color, force_color, color, expected) in (
             ("1", "1", :auto, false),
@@ -338,10 +344,19 @@ end
     example = joinpath(@__DIR__, "..", "examples", "sync.jl")
     project = joinpath(@__DIR__, "..")
 
-    function run_example(args; force_color = nothing)
+    function run_example(args; force_color = nothing, custom_theme = false)
         out, err = Pipe(), Pipe()
         # Base.julia_cmd() can inherit --color=yes from the test runner.
-        cmd = `$(Base.julia_cmd()) --color=auto --startup-file=no --project=$project $example $args`
+        julia = `$(Base.julia_cmd()) --color=auto --startup-file=no --project=$project`
+        cmd = if custom_theme
+            script = """
+            theme = Arguably.ColorTheme(highlight = :magenta, error = :yellow)
+            exit(Arguably.main(handle, Checkout, ARGS; theme))
+            """
+            `$julia -L $example -e $script -- $args`
+        else
+            `$julia $example $args`
+        end
         cmd = addenv(cmd, "NO_COLOR" => nothing, "FORCE_COLOR" => force_color)
         proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
         close(out.in)
@@ -376,6 +391,12 @@ end
             @test occursin("\e[91m", styled.err)
         end
         @test replace(getproperty(styled, stream), r"\e\[[0-9;]*m" => "") == getproperty(plain, stream)
+
+        themed = run_example(args; force_color = "1", custom_theme = true)
+        @test themed.code == plain.code
+        @test isempty(getproperty(themed, stream === :out ? :err : :out))
+        @test occursin(stream === :out ? "\e[35m" : "\e[33m", getproperty(themed, stream))
+        @test replace(getproperty(themed, stream), r"\e\[[0-9;]*m" => "") == getproperty(plain, stream)
     end
 
     @test run_example(["sync", ".", "--retries=2", "--push"]; force_color = "1") == res_sync

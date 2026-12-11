@@ -75,3 +75,12 @@ plain output by default.
 For direct writes, use `Arguably.help(io, Sync; color=:auto)`.
 `Arguably.help(Sync)` always returns a plain string. Your handler controls its
 own output, and your command can define its own `--color` option.
+
+Pass an [`Arguably.ColorTheme`](@ref) to customize placeholders and usage
+diagnostic prefixes while keeping the same `color` policy.
+
+```julia
+theme = Arguably.ColorTheme(highlight = :magenta, error = :yellow)
+Arguably.main(run, Sync; theme)
+Arguably.help(stdout, Sync; theme)
+```
