@@ -47,19 +47,46 @@ This metadata describes the choices in generated help and diagnostics;
 """
 choices(::Type) = ()
 choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances(T)) : ()
+# `Union{Nothing, Any}` is `Any`, so these methods also match `Any` with `T = Any`.
+# `Nothing <: T` detects that case, where there is no narrower type to forward to.
+choices(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? () : choices(T)
 
 _format_choices(accepted) = join(map(repr, accepted), ", ")
+
+# The type a value is parsed as: an optional `Union{Nothing, T}` field takes a `T`.
+_value_type(::Type{T}) where {T} = T
+_value_type(::Type{Union{Nothing, T}}) where {T} = T
 
 """
     Arguably.parse_value(T, text)
 
 Convert one argument to type `T`. Julia enums accept exact member names, not
-integer codes. Extend for your own types when the default `Base.parse` fallback
-is not suitable.
+integer codes. An optional `Union{Nothing, T}` field parses its value as `T`,
+so declare it with a `nothing` default. Other types fall back to `Base.parse`;
+extend this function for your own types when that is not suitable.
+
+Throw an `ArgumentError` (or a [`Arguably.CLIError`](@ref)) to reject the text;
+it is reported as an invalid value. A type with neither a `parse_value` nor a
+`Base.parse` method raises a `MethodError`, since that is a mistake in the
+command definition rather than in the user's input.
 """
 parse_value(::Type{String}, text::AbstractString) = String(text)
 parse_value(::Type{Symbol}, text::AbstractString) = Symbol(text)
-parse_value(::Type{T}, text::AbstractString) where {T} = Base.parse(T, text)
+parse_value(::Type{Union{Nothing, T}}, text::AbstractString) where {T} =
+    Nothing <: T ? _parse_with_base(T, text) : parse_value(T, text)
+
+function parse_value(::Type{Char}, text::AbstractString)
+    length(text) == 1 || throw(ArgumentError("expected a single character"))
+    return only(text)
+end
+
+parse_value(::Type{T}, text::AbstractString) where {T} = _parse_with_base(T, text)
+
+function _parse_with_base(::Type{T}, text) where {T}
+    hasmethod(Base.parse, Tuple{Type{T}, typeof(text)}) ||
+        throw(MethodError(parse_value, (T, text)))
+    return Base.parse(T, text)
+end
 
 function parse_value(::Type{T}, text::AbstractString) where {T <: Enum}
     if isconcretetype(T)
@@ -74,10 +101,11 @@ function _convert_argument(T, text, label)
     try
         return parse_value(T, text)
     catch err
-        err isa Union{ArgumentError, DomainError, InexactError, OverflowError, MethodError} ||
-            rethrow()
+        # A `MethodError` is not caught: it signals a missing converter or a bug in
+        # a `parse_value` method, which should not be reported as bad user input.
+        err isa Union{ArgumentError, DomainError, InexactError, OverflowError} || rethrow()
         accepted = choices(T)
-        expected = isempty(accepted) ? string(T) : "one of: " * _format_choices(accepted)
+        expected = isempty(accepted) ? string(_value_type(T)) : "one of: " * _format_choices(accepted)
         throw(CLIError("invalid value $(repr(text)) for $label (expected $expected)"))
     end
 end

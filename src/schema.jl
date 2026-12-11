@@ -67,13 +67,62 @@ function _check_group_name(mod::Module, name::Symbol)
     throw(ArgumentError("$name is already defined; @subcommands needs a new name for the group"))
 end
 
+const _FIELD_MARKERS = (positional = Symbol("@positional"), option = Symbol("@option"), flag = Symbol("@flag"))
+
+# `@command` reads the field markers from the unexpanded struct body, so these
+# macros only run when a marker is used on its own. They exist so that the markers
+# are documented, resolvable by tooling, and fail with a clear message.
+_misplaced_marker(marker) =
+    throw(ArgumentError("$marker can only mark a field inside an @command struct"))
+
+"""
+    @positional name::Type
+
+Mark a required positional argument inside an [`@command`](@ref) struct. Positionals
+are read in declaration order and cannot have defaults.
+"""
+macro positional(args...)
+    return _misplaced_marker("@positional")
+end
+
+"""
+    @option name::Type
+    @option name::Type = default
+
+Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
+in `name` become hyphens. The option is required unless a default is given; the
+default expression is evaluated on each parse where the option is absent.
+"""
+macro option(args...)
+    return _misplaced_marker("@option")
+end
+
+"""
+    @flag name::Bool
+    @flag name::Bool = default
+
+Mark a Boolean switch inside an [`@command`](@ref) struct, set with `--name` and
+cleared with `--no-name`. The default is `false` unless specified.
+"""
+macro flag(args...)
+    return _misplaced_marker("@flag")
+end
+
+# Accept `@option` as well as the qualified `Arguably.@option`.
+_marker_name(marker::Symbol) = marker
+_marker_name(marker::GlobalRef) = marker.name
+_marker_name(marker::Expr) =
+    marker.head === :. && length(marker.args) == 2 && marker.args[2] isa QuoteNode ?
+    marker.args[2].value : nothing
+_marker_name(marker) = nothing
+
 """
     @command struct Name ... end
 
 Declare a command whose fields are marked with one of the following:
-- @positional: required positional (in declaration order);
-- @option: named value (required unless a default is supplied);
-- @flag: Boolean switch with a default of false unless specified.
+- [`@positional`](@ref): required positional (in declaration order);
+- [`@option`](@ref): named value (required unless a default is supplied);
+- [`@flag`](@ref): Boolean switch with a default of false unless specified.
 
 A string immediately above a declaration becomes its CLI help text.
 """
@@ -105,15 +154,8 @@ macro command(definition)
         item isa Expr && item.head === :macrocall && length(item.args) == 3 ||
             throw(ArgumentError("use @positional, @option or @flag for each field"))
         marker, _, declaration = item.args
-        if marker === Symbol("@positional")
-            kind = :positional
-        elseif marker === Symbol("@option")
-            kind = :option
-        elseif marker === Symbol("@flag")
-            kind = :flag
-        else
-            throw(ArgumentError("unknown field marker: $marker"))
-        end
+        kind = findfirst(==(_marker_name(marker)), _FIELD_MARKERS)
+        isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
         has_default = declaration isa Expr && declaration.head === :(=)
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&

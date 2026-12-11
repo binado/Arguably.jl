@@ -8,6 +8,9 @@ CurrentModule = Arguably
 
 ```@docs
 @command
+@positional
+@option
+@flag
 @subcommands
 ```
 
