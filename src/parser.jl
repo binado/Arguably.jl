@@ -47,7 +47,9 @@ This metadata describes the choices in generated help and diagnostics;
 """
 choices(::Type) = ()
 choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances(T)) : ()
-choices(::Type{Union{Nothing, T}}) where {T} = choices(T)
+# `Union{Nothing, Any}` is `Any`, so these methods also match `Any` with `T = Any`.
+# `Nothing <: T` detects that case, where there is no narrower type to forward to.
+choices(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? () : choices(T)
 
 _format_choices(accepted) = join(map(repr, accepted), ", ")
 
@@ -70,14 +72,17 @@ command definition rather than in the user's input.
 """
 parse_value(::Type{String}, text::AbstractString) = String(text)
 parse_value(::Type{Symbol}, text::AbstractString) = Symbol(text)
-parse_value(::Type{Union{Nothing, T}}, text::AbstractString) where {T} = parse_value(T, text)
+parse_value(::Type{Union{Nothing, T}}, text::AbstractString) where {T} =
+    Nothing <: T ? _parse_with_base(T, text) : parse_value(T, text)
 
 function parse_value(::Type{Char}, text::AbstractString)
     length(text) == 1 || throw(ArgumentError("expected a single character"))
     return only(text)
 end
 
-function parse_value(::Type{T}, text::AbstractString) where {T}
+parse_value(::Type{T}, text::AbstractString) where {T} = _parse_with_base(T, text)
+
+function _parse_with_base(::Type{T}, text) where {T}
     hasmethod(Base.parse, Tuple{Type{T}, typeof(text)}) ||
         throw(MethodError(parse_value, (T, text)))
     return Base.parse(T, text)

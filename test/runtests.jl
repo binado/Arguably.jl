@@ -86,6 +86,10 @@ end
     @option separator::Char = ','
 end
 
+@command struct Anything
+    @option value::Any = nothing
+end
+
 struct Unparseable
     x::Int
 end
@@ -212,6 +216,12 @@ end
         @test err isa Arguably.CLIError
         @test err.message == message
     end
+    # `Union{Nothing, Any}` is `Any`: the optional methods must not forward to themselves.
+    @test Arguably.choices(Any) === ()
+    @test isnothing(Arguably.parse(Anything, String[]).value)
+    @test occursin("--value <Any>", Arguably.help(Anything))
+    @test occursin("--value", Arguably.completion(Anything, :bash))
+    @test_throws MethodError Arguably.parse_value(Any, "x")
     # A missing converter or a bug in one is a programming error, not bad input.
     @test_throws MethodError Arguably.parse(UsesUnparseable, ["1"])
     @test_throws MethodError Arguably.parse(UsesBuggy, ["1"])
