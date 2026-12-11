@@ -340,7 +340,8 @@ end
 
     function run_example(args; force_color = nothing)
         out, err = Pipe(), Pipe()
-        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $example $args`
+        # Base.julia_cmd() can inherit --color=yes from the test runner.
+        cmd = `$(Base.julia_cmd()) --color=auto --startup-file=no --project=$project $example $args`
         cmd = addenv(cmd, "NO_COLOR" => nothing, "FORCE_COLOR" => force_color)
         proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
         close(out.in)
