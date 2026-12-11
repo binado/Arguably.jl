@@ -1,0 +1,78 @@
+@testset "Static shell completions" begin
+    @test_throws ArgumentError Arguably.completion(Inspect, :fish)
+    @test_throws ArgumentError Arguably.completion(Inspect, :bash; program = "bad;command")
+    @test_throws ArgumentError Arguably.completion(NotACommand, :bash)
+    @test Arguably.completion(Inspect, :bash) isa String
+    @test Arguably.completion(Inspect, :bash) != Arguably.completion(Inspect, :zsh)
+
+    bash = Sys.which("bash")
+    zsh = Sys.which("zsh")
+    cases = (
+        ([""], ["-h", "--help", "inspect", "export", "http-server"]),
+        (["ex"], ["export"]),
+        (["inspect", ""], ["-h", "--help", "--retries", "--verbose", "--no-verbose"]),
+        (["inspect", "--v"], ["--verbose"]),
+        (["inspect", "--no"], ["--no-verbose"]),
+        (["export", "--o"], ["--output-file"]),
+        (["inspect", "--retries", ""], String[]),
+        (["inspect", "--retries=3", "--v"], ["--verbose"]),
+        (["inspect", "--retries", "3", "--v"], ["--verbose"]),
+        (["inspect", "--", "--v"], String[]),
+        (["inspect", "--help", ""], String[]),
+        (["unknown", ""], String[]),
+    )
+    bash_driver = raw"""
+    source "$1"
+    read -r _ _ _ _ fn _ < <(complete -p tool)
+    shift
+    COMP_LINE=${COMP_LINE_TEST:-}
+    COMP_WORDS=(tool "$@")
+    COMP_CWORD=$#
+    "$fn"
+    for match in "${COMPREPLY[@]}"; do printf '%s\n' "$match"; done
+    """
+    zsh_driver = raw"""
+    compdef() { fn="$1"; }
+    compadd() { shift; printf '%s\n' "$@"; }
+    _files() { return 0; }
+    source "$1"
+    shift
+    words=(tool "$@")
+    CURRENT=$#words
+    "$fn"
+    """
+    for (shell, executable, driver) in ((:bash, bash, bash_driver), (:zsh, zsh, zsh_driver))
+        isnothing(executable) && continue
+        mktemp() do path, io
+            @test Arguably.completion(io, AliasedTool, shell; program = "tool") === nothing
+            flush(io)
+            @test read(path, String) == Arguably.completion(AliasedTool, shell; program = "tool")
+            for (words, expected) in cases
+                @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
+            end
+        end
+        if shell === :bash
+            mktemp() do path, io
+                Arguably.completion(io, AliasedTool, shell; program = "tool")
+                flush(io)
+                split_cases = (
+                    ("tool export --output-file= --h", ["export", "--output-file", "=", "--h"], "--help\n"),
+                    ("tool export --output-file=report --h", ["export", "--output-file", "=", "report", "--h"], "--help\n"),
+                    ("tool export --output-file=-- --h", ["export", "--output-file", "=", "--", "--h"], "--help\n"),
+                    ("tool export --output-file= -- --h", ["export", "--output-file", "=", "--", "--h"], ""),
+                    ("tool export --output-file = --h", ["export", "--output-file", "=", "--h"], "--help\n"),
+                    ("tool export --output-file=--h", ["export", "--output-file", "=", "--h"], ""),
+                )
+                for (line, words, expected) in split_cases
+                    cmd = `$executable -c $driver completion-test $path $words`
+                    @test read(addenv(cmd, "COMP_LINE_TEST" => line), String) == expected
+                end
+            end
+        end
+        mktemp() do path, io
+            Arguably.completion(io, Inspect, shell; program = "tool")
+            flush(io)
+            @test read(`$executable -c $driver completion-test $path --re`, String) == "--retries\n"
+        end
+    end
+end
