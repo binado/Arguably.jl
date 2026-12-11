@@ -22,6 +22,7 @@
         (["unknown", ""], String[]),
     )
     bash_driver = raw"""
+    compgen() { return 1; }
     source "$1"
     read -r _ _ _ _ fn _ < <(complete -p tool)
     shift

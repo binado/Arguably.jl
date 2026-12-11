@@ -18,6 +18,7 @@ Arguably.ColorTheme
 Arguably.parse
 Arguably.help
 Arguably.completion
+Arguably.completion_hint
 Arguably.main
 Arguably.parse_value
 Arguably.choices
