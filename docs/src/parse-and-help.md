@@ -35,6 +35,30 @@ Parsing returns the command without printing or running it. It throws
 to choose how to report them. A help request carries the generated text in
 `err.text`.
 
+## Limit an argument to named choices
+
+Use a Julia enum for a finite list of accepted values. Member names are matched
+exactly and appear in help and invalid-value diagnostics. Write defaults as
+enum members, not strings. For example, continue in the same REPL:
+
+```@example parse
+@enum OutputFormat json csv
+
+"Export a catalog."
+@command struct ExportData
+    "Output encoding."
+    @option format::OutputFormat = json
+end
+
+cmd = Arguably.parse(ExportData, ["--format=csv"])
+println(cmd.format === csv)
+print(Arguably.help(ExportData))
+```
+
+This also works for positionals. For programmatic access to the names, use
+[`Arguably.choices`](@ref). For a standalone CLI, see
+[`examples/export-catalog.jl`](https://github.com/binado/Arguably.jl/blob/main/examples/export-catalog.jl).
+
 ## Accept a custom argument type
 
 Extend [`Arguably.parse_value`](@ref) for a type you own when it needs a custom

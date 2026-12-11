@@ -33,14 +33,42 @@ end
 _option_name(field::Symbol) = "--" * replace(string(field), '_' => '-')
 
 """
+    Arguably.choices(T)
+
+Return a tuple of accepted CLI spellings for an argument of type `T`. For
+a concrete Julia `@enum`, these are the case-sensitive member names in
+declaration order. The default for other types is an empty tuple, meaning
+the set is not listed.
+
+You may extend this for your own type alongside
+[`Arguably.parse_value`](@ref). Return strings that your converter accepts.
+This metadata describes the choices in generated help and diagnostics;
+`parse_value` still controls what is accepted.
+"""
+choices(::Type) = ()
+choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances(T)) : ()
+
+_format_choices(accepted) = join(map(repr, accepted), ", ")
+
+"""
     Arguably.parse_value(T, text)
 
-Convert one argument to type `T`. Extend for your own types when the default
-`Base.parse` fallback is not suitable.
+Convert one argument to type `T`. Julia enums accept exact member names, not
+integer codes. Extend for your own types when the default `Base.parse` fallback
+is not suitable.
 """
 parse_value(::Type{String}, text::AbstractString) = String(text)
 parse_value(::Type{Symbol}, text::AbstractString) = Symbol(text)
 parse_value(::Type{T}, text::AbstractString) where {T} = Base.parse(T, text)
+
+function parse_value(::Type{T}, text::AbstractString) where {T <: Enum}
+    if isconcretetype(T)
+        for member in instances(T)
+            text == string(member) && return member
+        end
+    end
+    throw(ArgumentError("invalid member name $(repr(text)) for $T"))
+end
 
 function _convert_argument(T, text, label)
     try
@@ -48,7 +76,9 @@ function _convert_argument(T, text, label)
     catch err
         err isa Union{ArgumentError, DomainError, InexactError, OverflowError, MethodError} ||
             rethrow()
-        throw(CLIError("invalid value $(repr(text)) for $label (expected $T)"))
+        accepted = choices(T)
+        expected = isempty(accepted) ? string(T) : "one of: " * _format_choices(accepted)
+        throw(CLIError("invalid value $(repr(text)) for $label (expected $expected)"))
     end
 end
 

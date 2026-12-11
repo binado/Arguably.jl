@@ -34,6 +34,32 @@ Arguably.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
     @positional key::Key
 end
 
+@enum OutputFormat json = 7 csv = 1
+
+@command struct ChoiceOptions
+    "Output encoding."
+    @option format::OutputFormat = json
+end
+
+@command struct ChoicePositional
+    "Output encoding."
+    @positional format::OutputFormat
+end
+
+struct Alignment
+    value::Symbol
+end
+
+Arguably.choices(::Type{Alignment}) = ("left", "right")
+function Arguably.parse_value(::Type{Alignment}, text::AbstractString)
+    text in Arguably.choices(Alignment) || throw(ArgumentError("invalid alignment"))
+    return Alignment(Symbol(text))
+end
+
+@command struct CustomChoices
+    @option alignment::Alignment
+end
+
 "Export catalog data."
 @command struct ExportCatalog
     @option output_file::String
@@ -72,7 +98,7 @@ throwing_handler(::Inspect) = error("boom")
 throwing_handler(::ExportCatalog) = :ok
 
 @testset "Public API" begin
-    for sym in (:CLIError, :ColorTheme, :HelpRequested, :help, :main, :parse, :parse_value)
+    for sym in (:CLIError, :ColorTheme, :HelpRequested, :choices, :help, :main, :parse, :parse_value)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
@@ -98,6 +124,34 @@ end
     @test Arguably.parse(Defaults, String[]).decorate
     @test !Arguably.parse(Defaults, ["--no-decorate"]).decorate
     @test Arguably.parse(Custom, ["abc"]).key.text == "ABC"
+end
+
+@testset "Typed choices" begin
+    @test Arguably.choices(OutputFormat) == ("json", "csv")
+    @test Arguably.choices(String) === ()
+    @test Arguably.parse_value(OutputFormat, "csv") === csv
+    @test_throws ArgumentError Arguably.parse_value(OutputFormat, "1")
+    @test Arguably.parse(ChoiceOptions, String[]).format === json
+    @test Arguably.parse(ChoiceOptions, ["--format=csv"]).format === csv
+    @test Arguably.parse(ChoiceOptions, ["--format", "csv"]).format === csv
+    @test Arguably.parse(ChoicePositional, ["csv"]).format === csv
+    @test Arguably.parse(CustomChoices, ["--alignment", "right"]).alignment.value === :right
+    @test occursin("Output encoding. [possible values: \"json\", \"csv\"]", Arguably.help(ChoiceOptions))
+    @test occursin("Output encoding. [possible values: \"json\", \"csv\"]", Arguably.help(ChoicePositional))
+    @test occursin("[possible values: \"left\", \"right\"]", Arguably.help(CustomChoices))
+    @test !occursin("possible values", Arguably.help(Inspect))
+    for value in ("CSV", "1", "xml")
+        err = try
+            Arguably.parse(ChoiceOptions, ["--format", value]; program = "example export")
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.program == "example export"
+        @test err.message == "invalid value $(repr(value)) for --format (expected one of: \"json\", \"csv\")"
+    end
+    @test_throws Arguably.CLIError Arguably.parse(ChoicePositional, ["xml"])
+    @test_throws Arguably.CLIError Arguably.parse(CustomChoices, ["--alignment", "center"])
 end
 
 @testset "Help and errors" begin
@@ -401,4 +455,33 @@ end
 
     @test run_example(["sync", ".", "--retries=2", "--push"]; force_color = "1") == res_sync
 
+end
+
+@testset "Choices example entry point" begin
+    project = joinpath(@__DIR__, "..")
+    example = joinpath(project, "examples", "export-catalog.jl")
+    julia = `$(Base.julia_cmd()) --color=auto --startup-file=no --project=$project`
+    for (args, expected) in (
+            (["--format=csv"], 0),
+            (["--help"], 0),
+            (["--format=xml"], 2),
+        )
+        out, err = Pipe(), Pipe()
+        cmd = addenv(`$julia $example $args`, "NO_COLOR" => "1", "FORCE_COLOR" => nothing)
+        proc = run(pipeline(ignorestatus(cmd); stdout = out, stderr = err))
+        close(out.in)
+        close(err.in)
+        stdout_text, stderr_text = read(out, String), read(err, String)
+        @test proc.exitcode == expected
+        if args == ["--help"]
+            @test occursin("[possible values: \"json\", \"csv\"]", stdout_text)
+            @test isempty(stderr_text)
+        elseif expected == 0
+            @test stdout_text == "format=csv\n"
+            @test isempty(stderr_text)
+        else
+            @test isempty(stdout_text)
+            @test occursin("invalid value \"xml\" for --format (expected one of: \"json\", \"csv\")", stderr_text)
+        end
+    end
 end

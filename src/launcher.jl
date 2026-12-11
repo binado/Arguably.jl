@@ -93,6 +93,12 @@ function _help_option(io)
     return println(io, "  Show this help.")
 end
 
+function _help_choices(io, T)
+    accepted = choices(T)
+    isempty(accepted) || print(io, " [possible values: ", _format_choices(accepted), "]")
+    return nothing
+end
+
 function _command_help(io, T, program, theme)
     specs = command_spec(T)
     positionals = [spec for spec in specs if spec.kind === :positional]
@@ -112,7 +118,9 @@ function _command_help(io, T, program, theme)
         for spec in positionals
             print(io, "  ")
             printstyled(io, spec.field; color = theme.highlight)
-            println(io, "  ", spec.description)
+            print(io, "  ", spec.description)
+            _help_choices(io, fieldtype(T, spec.field))
+            println(io)
         end
     end
     _help_section(io, "Options:")
@@ -128,6 +136,7 @@ function _command_help(io, T, program, theme)
             printstyled(io, "<", fieldtype(T, spec.field), ">"; color = theme.highlight)
         end
         print(io, "  ", spec.description)
+        spec.kind === :option && _help_choices(io, fieldtype(T, spec.field))
         isnothing(spec.default) && print(io, " (required)")
         println(io)
     end
