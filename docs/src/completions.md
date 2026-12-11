@@ -28,5 +28,30 @@ To keep completion enabled for future sessions, source the generated file
 from your shell startup configuration. Regenerate it when the command
 schema changes.
 
-The scripts do not generate suggestions for option values. When there are
-no Arguably suggestions, the shell can still complete file paths.
+## Complete values and paths
+
+Static completion uses the same `Arguably.choices(T)` metadata as help and
+diagnostics. An `@enum` used as an option or positional gets suggestions without
+another declaration. Both `--format <TAB>` and `--format=<TAB>` complete choices.
+
+To mark a path field, extend `Arguably.completion_hint` for the command and field:
+
+```julia
+@enum OutputFormat json csv
+
+@command struct ExportCatalog
+    @positional source::String
+    @option destination::String
+    @option format::OutputFormat = json
+end
+
+Arguably.completion_hint(::Type{ExportCatalog}, ::Val{:source}) = :file
+Arguably.completion_hint(::Type{ExportCatalog}, ::Val{:destination}) = :directory
+
+Arguably.completion(stdout, ExportCatalog, :bash; program = "export-catalog")
+```
+
+`:file` uses the shell's file-path completion (including directories for
+navigation), and `:directory` offers only directories. Hints don't validate paths
+during parsing. Nonempty choices take precedence over path hints. When a field
+has no hint or choices, ordinary filename completion is the fallback.

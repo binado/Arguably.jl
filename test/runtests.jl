@@ -98,7 +98,7 @@ throwing_handler(::Inspect) = error("boom")
 throwing_handler(::ExportCatalog) = :ok
 
 @testset "Public API" begin
-    for sym in (:CLIError, :ColorTheme, :HelpRequested, :choices, :completion, :help, :main, :parse, :parse_value)
+    for sym in (:CLIError, :ColorTheme, :HelpRequested, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
@@ -487,3 +487,5 @@ end
 end
 
 include("completion.jl")
+
+include("value-completion.jl")
