@@ -3,6 +3,7 @@ struct ArgumentSpec
     kind::Symbol
     description::String
     default::Union{Nothing, Function}
+    short::Union{Nothing, Char}
 end
 
 command_spec(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
@@ -94,6 +95,7 @@ end
 """
     @option name::Type
     @option name::Type = default
+    @option name::Type = default short='n'
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens. The option is required unless a default is given; the
@@ -103,6 +105,9 @@ Giving the option more than once is an error; the last value does not win.
 The exception is an option whose type is an `AbstractVector{T}`, which may be
 repeated: each `--name value` parses `value` as `T` and appends it, replacing the
 default. Without an explicit default, it defaults to an empty vector.
+
+A trailing `short='n'` also accepts `-n value` and `-nvalue`. The alias must be an
+ASCII letter other than `h`, and unique within the command.
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -111,6 +116,7 @@ end
 """
     @flag name::Bool
     @flag name::Bool = default
+    @flag name::Bool = default short='n'
 
 Mark a Boolean switch inside an [`@command`](@ref) struct, set with `--name` and
 cleared with `--no-name`. The default is `false` unless specified.
@@ -118,6 +124,11 @@ cleared with `--no-name`. The default is `false` unless specified.
 Each flag may be given at most once. Combining `--name` with `--no-name`, in either
 order, is reported as a conflict, and repeating either spelling is reported as given
 twice. Arguably deliberately does not let the last occurrence win.
+
+A trailing `short='n'` also sets the flag with `-n`; there is no short form that
+clears it. Short flags can be bundled, as in `-nq`, and the last letter of a bundle
+may be an option that takes a value. The alias must be an ASCII letter other than
+`h`, and unique within the command.
 """
 macro flag(args...)
     return _misplaced_marker("@flag")
@@ -131,6 +142,21 @@ _marker_name(marker::Expr) =
     marker.args[2].value : nothing
 _marker_name(marker) = nothing
 
+# Read the trailing `short='x'` setting of a field declaration.
+function _short_alias(kind, settings)
+    short = nothing
+    for setting in settings
+        setting isa Expr && setting.head === :(=) && length(setting.args) == 2 &&
+            setting.args[1] === :short || throw(ArgumentError("unknown field setting: $setting"))
+        kind === :positional && throw(ArgumentError("positional arguments cannot have a short alias"))
+        isnothing(short) || throw(ArgumentError("short alias given twice"))
+        short = setting.args[2]
+        short isa Char && isascii(short) && isletter(short) ||
+            throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(short))"))
+    end
+    return short
+end
+
 """
     @command struct Name ... end
 
@@ -139,7 +165,8 @@ Declare a command whose fields are marked with one of the following:
 - [`@option`](@ref): named value (required unless a default is supplied);
 - [`@flag`](@ref): Boolean switch with a default of false unless specified.
 
-A string immediately above a declaration becomes its CLI help text.
+A string immediately above a declaration becomes its CLI help text. Options and
+flags accept a trailing `short='x'` setting for a one-letter alias.
 """
 macro command(definition)
     definition isa Expr && definition.head === :struct ||
@@ -149,7 +176,7 @@ macro command(definition)
     fields = Expr(:block)
     specs = Expr(:tuple)
     names = Set{Symbol}()
-    option_names = Set(["--help"])
+    option_names = Set(["--help", "-h"])
     description = ""
     for item in body.args
         if item isa LineNumberNode
@@ -166,11 +193,12 @@ macro command(definition)
             description, item = item.args[3], item.args[4]
         end
 
-        item isa Expr && item.head === :macrocall && length(item.args) == 3 ||
+        item isa Expr && item.head === :macrocall && length(item.args) >= 3 ||
             throw(ArgumentError("use @positional, @option or @flag for each field"))
-        marker, _, declaration = item.args
+        marker, _, declaration, settings... = item.args
         kind = findfirst(==(_marker_name(marker)), _FIELD_MARKERS)
         isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
+        short = _short_alias(kind, settings)
         has_default = declaration isa Expr && declaration.head === :(=)
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
@@ -187,6 +215,7 @@ macro command(definition)
             occursin(_NAME_PATTERN, spelling) ||
                 throw(ArgumentError("invalid option name: $field_name"))
             spellings = kind === :flag ? ("--$spelling", "--no-$spelling") : ("--$spelling",)
+            isnothing(short) || (spellings = (spellings..., "-$short"))
             for option in spellings
                 option in option_names && throw(ArgumentError("duplicate or reserved option $option"))
                 push!(option_names, option)
@@ -206,7 +235,7 @@ macro command(definition)
         push!(
             specs.args, :(
                 $(GlobalRef(@__MODULE__, :ArgumentSpec))(
-                    $(QuoteNode(field_name)), $(QuoteNode(kind)), $description, $default,
+                    $(QuoteNode(field_name)), $(QuoteNode(kind)), $description, $default, $short,
                 )
             )
         )

@@ -10,11 +10,12 @@ Arguably.choices(::Type{CompletionSpecial}) = ("has space", "dollar\$literal", "
 @command struct CompleteExport
     @positional format::CompletionFormat
     @positional source::String
-    @option kind::CompletionFormat = json
-    @option destination::String
+    @option kind::CompletionFormat = json short = 'k'
+    @option destination::String short = 'd'
     @option special::CompletionSpecial
     @option formats::Vector{CompletionFormat}
-    @flag verbose::Bool
+    @flag verbose::Bool short = 'v'
+    @flag quiet::Bool short = 'q'
 end
 
 Arguably.completion_hint(::Type{CompleteExport}, ::Val{:source}) = :file
@@ -78,6 +79,37 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
             @test candidates("tool --formats j", "j", ["--formats", "j"]) == ["json"]
             @test candidates("tool --formats json --formats n", "n", ["--formats", "json", "--formats", "n"]) == ["ndjson"]
             @test candidates("tool --formats json --f", "--f", ["--formats", "json", "--f"]) == ["--formats"]
+            # Short aliases: listed after a lone `-`, and completing values like long options.
+            @test candidates("tool -", "-", ["-"]) == [
+                "-h", "--help", "-k", "--kind", "-d", "--destination", "--special",
+                "--formats", "-v", "--verbose", "--no-verbose", "-q", "--quiet", "--no-quiet",
+            ]
+            @test candidates("tool -k", "-k", ["-k"]) == ["-k"]
+            @test candidates("tool -k j", "j", ["-k", "j"]) == ["json"]
+            @test candidates("tool -vk j", "j", ["-vk", "j"]) == ["json"]
+            @test candidates("tool -qvk n", "n", ["-qvk", "n"]) == ["ndjson"]
+            @test candidates("tool -k path", "path", ["-k", "path"]) == []
+            # A consumed value, an inline value and a flag do not shift positionals.
+            @test candidates("tool -k json j", "j", ["-k", "json", "j"]) == ["json"]
+            @test candidates("tool -kjson j", "j", ["-kjson", "j"]) == ["json"]
+            @test candidates("tool -vq j", "j", ["-vq", "j"]) == ["json"]
+            @test candidates("tool -h j", "j", ["-h", "j"]) == []
+            if shell === :bash
+                @test candidates("tool -kj", "-kj", ["-kj"]) == ["-kjson"]
+                @test candidates("tool -vkn", "-vkn", ["-vkn"]) == ["-vkndjson"]
+                @test candidates("tool -d path", "path", ["-d", "path"]) == ["path-directory"]
+                @test candidates("tool -vdpath", "-vdpath", ["-vdpath"]) == ["-vdpath-directory"]
+                # A negative number is a positional, not a bundle.
+                @test Set(candidates("tool -1 path", "path", ["-1", "path"])) == Set(("path-directory", "path-file"))
+                @test Set(candidates("tool -- -v path", "path", ["--", "-v", "path"])) == Set(("path-directory", "path-file"))
+            else
+                @test candidates("tool -kj", "-kj", ["-kj"]) == ["inline:-k", "json"]
+                @test candidates("tool -vkn", "-vkn", ["-vkn"]) == ["inline:-vk", "ndjson"]
+                @test candidates("tool -d path", "path", ["-d", "path"]) == ["paths:-/-file"]
+                @test candidates("tool -vdpath", "-vdpath", ["-vdpath"]) == ["inline:-vd", "paths:-/-file"]
+                @test candidates("tool -1 path", "path", ["-1", "path"]) == ["paths:-file"]
+                @test candidates("tool -- -v path", "path", ["--", "-v", "path"]) == ["paths:-file"]
+            end
             if shell === :bash
                 @test candidates("tool --kind=j", "j", ["--kind", "=", "j"]) == ["json"]
                 @test candidates("tool --kind=", "", ["--kind", "="]) == ["json", "ndjson", "csv"]

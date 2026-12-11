@@ -169,14 +169,37 @@ function _throw_repeated(spec, previous, flag_value, name)
     throw(CLIError("option $name was given twice"))
 end
 
+# Rewrite a bundle of short options such as `-vo` or `-voFILE` into long spellings, so
+# that both spellings share one code path. A value-taking letter consumes the rest of
+# the bundle as its value, if any. `-h` ends the bundle, since help is shown then.
+function _expand_short(arg, shorts)
+    tokens = String[]
+    rest = SubString(arg, nextind(arg, 1))
+    while !isempty(rest)
+        letter = first(rest)
+        rest = SubString(rest, nextind(rest, 1))
+        name, takes_value = get(shorts, letter, ("", false))
+        isempty(name) && throw(CLIError("unknown option -$letter in $arg"))
+        if takes_value && !isempty(rest)
+            push!(tokens, "$name=$rest")
+            break
+        end
+        push!(tokens, name)
+        name == "--help" && break
+    end
+    return tokens
+end
+
 function _parse_command(::Type{T}, argv, program) where {T}
     specs = command_spec(T)
     positional = findall(spec -> spec.kind === :positional, specs)
     options = Dict{String, Tuple{Int, Bool}}()
+    shorts = Dict('h' => ("--help", false))
     for (idx, spec) in pairs(specs)
         spec.kind === :positional && continue
         name = _option_name(spec.field)
         options[name] = (idx, true)
+        isnothing(spec.short) || (shorts[spec.short] = (name, spec.kind === :option))
         spec.kind === :flag && (options["--no-" * name[3:end]] = (idx, false))
     end
     values = Vector{Any}(undef, length(specs))
@@ -190,6 +213,9 @@ function _parse_command(::Type{T}, argv, program) where {T}
             stop_options = true
         elseif !stop_options && arg in ("-h", "--help")
             throw(_HelpTarget(T, string(program)))
+        elseif !stop_options && length(arg) >= 2 && arg[1] == '-' && haskey(shorts, arg[nextind(arg, 1)])
+            splice!(args, i, _expand_short(arg, shorts))
+            continue
         elseif !stop_options && startswith(arg, "--")
             pieces = split(arg, '='; limit = 2)
             name = first(pieces)

@@ -2,7 +2,8 @@
 
 Arguably can generate a static completion script for Bash or Zsh from a
 command or subcommand group. The shell suggests subcommands and options,
-including both forms of Boolean flags. Tab completion does not start Julia.
+including both forms of Boolean flags and short aliases such as `-v` after a
+lone `-`. Tab completion does not start Julia.
 
 For an installed launcher called `checkout`, use the same `Checkout` type you
 pass to `Arguably.main`:
@@ -32,7 +33,9 @@ schema changes.
 
 Static completion uses the same `Arguably.choices(T)` metadata as help and
 diagnostics. An `@enum` used as an option or positional gets suggestions without
-another declaration. Both `--format <TAB>` and `--format=<TAB>` complete choices.
+another declaration. Both `--format <TAB>` and `--format=<TAB>` complete choices,
+and so do `-f <TAB>`, `-f<TAB>` and a bundle such as `-vf <TAB>` when the option
+declares `short='f'`.
 
 To mark a path field, extend `Arguably.completion_hint` for the command and field:
 
