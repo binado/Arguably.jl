@@ -25,6 +25,7 @@
     source "$1"
     read -r _ _ _ _ fn _ < <(complete -p tool)
     shift
+    COMP_LINE=${COMP_LINE_TEST:-}
     COMP_WORDS=(tool "$@")
     COMP_CWORD=$#
     "$fn"
@@ -48,6 +49,24 @@
             @test read(path, String) == Arguably.completion(AliasedTool, shell; program = "tool")
             for (words, expected) in cases
                 @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
+            end
+        end
+        if shell === :bash
+            mktemp() do path, io
+                Arguably.completion(io, AliasedTool, shell; program = "tool")
+                flush(io)
+                split_cases = (
+                    ("tool export --output-file= --h", ["export", "--output-file", "=", "--h"], "--help\n"),
+                    ("tool export --output-file=report --h", ["export", "--output-file", "=", "report", "--h"], "--help\n"),
+                    ("tool export --output-file=-- --h", ["export", "--output-file", "=", "--", "--h"], "--help\n"),
+                    ("tool export --output-file= -- --h", ["export", "--output-file", "=", "--", "--h"], ""),
+                    ("tool export --output-file = --h", ["export", "--output-file", "=", "--h"], "--help\n"),
+                    ("tool export --output-file=--h", ["export", "--output-file", "=", "--h"], ""),
+                )
+                for (line, words, expected) in split_cases
+                    cmd = `$executable -c $driver completion-test $path $words`
+                    @test read(addenv(cmd, "COMP_LINE_TEST" => line), String) == expected
+                end
             end
         end
         mktemp() do path, io

@@ -74,10 +74,6 @@ function completion(io::IO, T::Type, shell::Symbol; program = _kebab_case(nameof
                 if [ "$pending" -eq 1 ]; then
         """
     )
-    if shell === :bash
-        # Readline can split `--key=value` into `--key`, `=`, and its value.
-        println(io, "            [ \"\$arg\" = '=' ] && continue")
-    end
     print(
         io, raw"""
                     pending=0
@@ -117,7 +113,29 @@ function completion(io::IO, T::Type, shell::Symbol; program = _kebab_case(nameof
     if shell === :bash
         print(
             io, raw"""
-                local candidate
+                local candidate current="${COMP_WORDS[COMP_CWORD]:-}"
+                local rest="${COMP_LINE:-}" token trimmed i n=0
+                local -a previous=("${COMP_WORDS[@]:1:COMP_CWORD-1}") joined=()
+                # Readline splits --key=value at '='. Rejoin adjacent pieces
+                # using the original line, keeping --key= distinct from --key =.
+                if [[ $rest == *"="* ]]; then
+                    for ((i=0; i<=COMP_CWORD; i++)); do
+                        token=${COMP_WORDS[i]:-}
+                        trimmed=${rest#"${rest%%[![:space:]]*}"}
+                        [[ $trimmed == "$token"* ]] || break
+                        if (( n > 0 )) && [[ $trimmed == "$rest" && -n $token ]]; then
+                            joined[n-1]+="$token"
+                        else
+                            joined[n]=$token
+                            n=$((n+1))
+                        fi
+                        rest=${trimmed#"$token"}
+                    done
+                    if (( i > COMP_CWORD && n >= 2 )); then
+                        current=${joined[n-1]}
+                        previous=("${joined[@]:1:n-2}")
+                    fi
+                fi
                 COMPREPLY=()
                 while IFS= read -r candidate; do
                     COMPREPLY+=("$candidate")
@@ -125,7 +143,7 @@ function completion(io::IO, T::Type, shell::Symbol; program = _kebab_case(nameof
         )
         println(
             io, "    done < <(", fn,
-            raw"""_candidates "${COMP_WORDS[COMP_CWORD]:-}" "${COMP_WORDS[@]:1:COMP_CWORD-1}")""",
+            raw"""_candidates "$current" "${previous[@]}")""",
         )
         println(io, "}")
         println(io, "complete -o default -F ", fn, " '", program, "'")
