@@ -12,7 +12,9 @@ makedocs(;
     format = DocumenterVitepress.MarkdownVitepress(;
         repo = REPOSITORY,
         devbranch = "main",
-        devurl = "dev",
+        # Build one site at the root of the Pages artifact.
+        deploy_decision = Documenter.DeployDecision(; all_ok = false),
+        noindex_non_stable = false,
     ),
     pages = [
         "Home" => "index.md",
@@ -20,13 +22,3 @@ makedocs(;
         "API reference" => "api/reference.md",
     ],
 )
-
-if get(ENV, "DOCUMENTER_KEY", "") != ""
-    DocumenterVitepress.deploydocs(;
-        root = @__DIR__,
-        repo = REPOSITORY,
-        target = "build",
-        branch = "gh-pages",
-        devbranch = "main",
-    )
-end
