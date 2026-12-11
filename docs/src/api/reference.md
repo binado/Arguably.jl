@@ -14,6 +14,7 @@ CurrentModule = Arguably
 ## Parsing and dispatch
 
 ```@docs
+Arguably.ColorTheme
 Arguably.parse
 Arguably.help
 Arguably.main

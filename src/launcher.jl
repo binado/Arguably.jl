@@ -1,3 +1,16 @@
+"""
+    Arguably.ColorTheme(; highlight=:cyan, error=:light_red)
+
+Colors for help placeholders and usage diagnostic prefixes. Use color names
+accepted by [`Base.printstyled`](https://docs.julialang.org/en/v1/base/io-network/#Base.printstyled).
+Pass a theme to [`Arguably.main`](@ref) or [`Arguably.help`](@ref) to customize
+the palette. The `color` keyword controls whether styling is emitted.
+"""
+Base.@kwdef struct ColorTheme
+    highlight::Symbol = :cyan
+    error::Symbol = :light_red
+end
+
 function _summary(T)
     owner = parentmodule(T)
     binding = Base.Docs.Binding(owner, nameof(T))
@@ -7,63 +20,118 @@ function _summary(T)
     return strip(join(metadata.docs[first(metadata.order)].text))
 end
 
+function _check_color(color)
+    color isa Symbol && color in (:auto, :always, :never) && return nothing
+    throw(ArgumentError("color must be :auto, :always, or :never"))
+end
+
+function _color_enabled(io, color)
+    color === :always && return true
+    color === :never && return false
+    isempty(get(ENV, "NO_COLOR", "")) || return false
+    isempty(get(ENV, "FORCE_COLOR", "")) || return true
+    stream = io isa IOContext ? io.io : io
+    return get(io, :color, stream isa Base.TTY && get(ENV, "TERM", "") != "dumb") === true
+end
+
 """
     Arguably.help(T; program=Arguably._kebab_case(nameof(T)))
+    Arguably.help(io::IO, T; program=Arguably._kebab_case(nameof(T)), color=:auto, theme=Arguably.ColorTheme())
 
-Return text suitable for `--help` for a `@command` or `@subcommands` type.
+Render help for a `@command` or `@subcommands` type. The first form returns a
+plain `String`. The second writes to `io` and returns `nothing`.
+
+Use `color=:always` to force styling and `color=:never` for plain output.
+With `:auto`, a nonempty `NO_COLOR` disables styling, then a nonempty
+`FORCE_COLOR` enables it. Otherwise the stream's `:color` property takes
+precedence. Without that property, styling is enabled on a terminal unless
+`TERM=dumb`. Use `theme` to customize placeholder colors.
 """
 function help(::Type{T}; program = _kebab_case(nameof(T))) where {T}
-    group = subcommands(T)
-    isnothing(group) || return _group_help(T, group, program)
-    return _command_help(T, program)
+    return sprint(_write_help, T, program, ColorTheme())
 end
 
-function _group_help(::Type{T}, group, program) where {T}
-    io = IOBuffer()
-    println(io, "Usage: ", program, " <command> [arguments]")
+function help(io::IO, ::Type{T}; program = _kebab_case(nameof(T)), color = :auto, theme::ColorTheme = ColorTheme()) where {T}
+    _check_color(color)
+    _write_help(IOContext(io, :color => _color_enabled(io, color)), T, program, theme)
+    return nothing
+end
+
+function _write_help(io, T, program, theme)
+    group = subcommands(T)
+    isnothing(group) || return _group_help(io, T, group, program, theme)
+    return _command_help(io, T, program, theme)
+end
+
+function _group_help(io, T, group, program, theme)
+    printstyled(io, "Usage:"; bold = true)
+    print(io, " ", program, " ")
+    printstyled(io, "<command>"; color = theme.highlight)
+    println(io, " [arguments]")
     summary = _summary(T)
     isempty(summary) || println(io, "\n", summary)
-    println(io, "\nCommands:")
+    _help_section(io, "Commands:")
     for (name, command) in group
         cmd_summary = _summary(command)
-        println(io, "  ", name, isempty(cmd_summary) ? "" : "  " * first(split(cmd_summary, '\n')))
+        print(io, "  ")
+        printstyled(io, name; bold = true)
+        println(io, isempty(cmd_summary) ? "" : "  " * first(split(cmd_summary, '\n')))
     end
-    println(io, "\nOptions:")
-    println(io, "  -h, --help  Show this help.")
-    return String(take!(io))
+    _help_section(io, "Options:")
+    return _help_option(io)
 end
 
-function _command_help(::Type{T}, program) where {T}
-    io = IOBuffer()
+function _help_section(io, heading)
+    println(io)
+    printstyled(io, heading; bold = true)
+    return println(io)
+end
+
+function _help_option(io)
+    print(io, "  ")
+    printstyled(io, "-h, --help"; bold = true)
+    return println(io, "  Show this help.")
+end
+
+function _command_help(io, T, program, theme)
     specs = command_spec(T)
     positionals = [spec for spec in specs if spec.kind === :positional]
     options = [spec for spec in specs if spec.kind !== :positional]
-    print(io, "Usage: ", program)
+    printstyled(io, "Usage:"; bold = true)
+    print(io, " ", program)
     isempty(options) || print(io, " [options]")
     for spec in positionals
-        print(io, " <", spec.field, ">")
+        print(io, " ")
+        printstyled(io, "<", spec.field, ">"; color = theme.highlight)
     end
     println(io)
     summary = _summary(T)
     isempty(summary) || println(io, "\n", summary)
     if !isempty(positionals)
-        println(io, "\nArguments:")
+        _help_section(io, "Arguments:")
         for spec in positionals
-            println(io, "  ", spec.field, "  ", spec.description)
+            print(io, "  ")
+            printstyled(io, spec.field; color = theme.highlight)
+            println(io, "  ", spec.description)
         end
     end
-    println(io, "\nOptions:")
+    _help_section(io, "Options:")
     for spec in options
         spelling = _option_name(spec.field)
-        print(io, "  ", spelling)
-        spec.kind === :flag && print(io, " / --no-", spelling[3:end])
-        spec.kind === :option && print(io, " <", fieldtype(T, spec.field), ">")
+        print(io, "  ")
+        printstyled(io, spelling; bold = true)
+        if spec.kind === :flag
+            print(io, " / ")
+            printstyled(io, "--no-", spelling[3:end]; bold = true)
+        elseif spec.kind === :option
+            print(io, " ")
+            printstyled(io, "<", fieldtype(T, spec.field), ">"; color = theme.highlight)
+        end
         print(io, "  ", spec.description)
         isnothing(spec.default) && print(io, " (required)")
         println(io)
     end
-    println(io, "  -h, --help  Show this help.")
-    return String(take!(io))
+    return _help_option(io)
 end
 
 function _check_handler(handler, ::Type{T}) where {T}
@@ -88,7 +156,7 @@ function _check_handler(handler, ::Type{T}) where {T}
 end
 
 """
-    Arguably.main(handler, command, argv=ARGS; program=Arguably._kebab_case(nameof(command)), out=stdout, err=stderr)
+    Arguably.main(handler, command, argv=ARGS; program=Arguably._kebab_case(nameof(command)), out=stdout, err=stderr, color=:auto, theme=Arguably.ColorTheme())
 
 Parse and run a `@command` type or a `@subcommands` group type.
 Verify that `handler` covers every registered command type before parsing.
@@ -97,19 +165,30 @@ and returns `2`. After a successful parse, an integer returned by `handler` is p
 through (use `0` to `255`); any other value, including a `Bool`, gives `0`. End a
 handler with `return nothing` if its last expression yields an unrelated integer, as
 `write` does. Handler errors propagate.
+
+`color` controls help and usage diagnostics using the policy documented by
+[`Arguably.help`](@ref). The policy is applied to the destination stream for
+each message. Use `theme` to customize placeholder and diagnostic prefix
+colors. Handler output is unaffected.
 """
-function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr) where {T}
+function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr, color = :auto, theme::ColorTheme = ColorTheme()) where {T}
+    _check_color(color)
     _check_handler(handler, T)
     parsed = try
-        parse(T, argv; program)
+        _parse(T, argv, program)
     catch exc
-        if exc isa HelpRequested
+        if exc isa _HelpTarget
+            help(out, exc.command; program = exc.program, color, theme)
+            return 0
+        elseif exc isa HelpRequested
             print(out, exc.text)
             return 0
         elseif exc isa CLIError
             name = something(exc.program, program)
-            println(err, name, ": ", exc.message)
-            println(err, "Try '", name, " --help' for more information.")
+            io = IOContext(err, :color => _color_enabled(err, color))
+            printstyled(io, name, ":"; color = theme.error, bold = true)
+            println(io, " ", exc.message)
+            println(io, "Try '", name, " --help' for more information.")
             return 2
         end
         rethrow()
