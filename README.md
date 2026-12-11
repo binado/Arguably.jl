@@ -117,15 +117,17 @@ julia --project=docs docs/make.jl
 
 Serve `docs/build/1` with a local static web server to browse the generated pages.
 
-The Documentation workflow builds the site on pull requests. To enable
-publishing, select **GitHub Actions** under **Settings → Pages → Build and
-deployment → Source**. Pushes to `main` and manual runs on `main` publish the
-built site using GitHub's built-in token.
+The Documentation workflow builds the site on pull requests. Publishing runs
+on pushes to `main` and `v*` version tags, and can be started manually on
+`main`. DocumenterVitepress updates the versioned `gh-pages` tree with the
+built-in `GITHUB_TOKEN`. GitHub Pages then publishes that complete tree from
+the same workflow run.
 
-GitHub Pages serves one snapshot of `main` at
-`https://binado.github.io/Arguably.jl/`. Each deployment replaces that
-snapshot. The workflow does not publish version tags or maintain `/dev/`,
-`/stable/`, or per-release URLs.
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
+If the `github-pages` environment restricts deployments, allow `main` and
+the release tag pattern `v*` under its deployment branch and tag rules.
+The site retains `/dev/`, `/stable/`, and DocumenterVitepress's version aliases
+under `https://binado.github.io/Arguably.jl/`.
 
 ## License
 
