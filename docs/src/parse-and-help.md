@@ -60,6 +60,49 @@ discount = Arguably.parse(Discount, ["25%"])
 println("Discount fraction: ", discount.amount.fraction)
 ```
 
+## Read environment and project defaults
+
+Give options and flags an explicit environment name with `env="NAME"`. Pass
+configuration values as `defaults` to `Arguably.parse` or `Arguably.main`.
+The order is **command line → environment → configuration → struct default**.
+An explicit negative flag such as `--no-verbose` still wins over any fallback.
+
+```@example parse
+@command struct Render
+    @option threads::Int = 1 env="EXAMPLE_RENDER_THREADS"
+    @flag verbose::Bool = false env="EXAMPLE_RENDER_VERBOSE"
+end
+
+# An application can load this dictionary from a TOML section.
+defaults = Dict("threads" => 4, "verbose" => true)
+
+withenv("EXAMPLE_RENDER_THREADS" => "8", "EXAMPLE_RENDER_VERBOSE" => nothing) do
+    cmd = Arguably.parse(Render, ["--no-verbose"]; defaults)
+    println((cmd.threads, cmd.verbose)) # (8, false)
+end
+```
+
+Configuration keys use Julia field names (e.g. `output_file`), not flag spellings
+(e.g. `--output-file`). Values can be already typed or strings that
+`Arguably.parse_value` understands. An empty environment variable is an explicit
+value: it works for a string field and can fail for other types. Positional
+arguments must still come from the command line.
+
+For subcommands, key the outer dictionary by command type so separate commands
+can use the same field names without sharing defaults. This groups the two
+commands defined above:
+
+```@example parse
+@subcommands ShapeTool Render Rectangle
+
+group_defaults = Dict(Render => defaults, Rectangle => (height = 2,))
+cmd = Arguably.parse(ShapeTool, ["rectangle", "3"]; defaults = group_defaults)
+println("Area: ", cmd.width * cmd.height)
+```
+
+Arguably does not load configuration files. Pass the appropriate command
+section after your application has loaded it.
+
 ## Terminal styling
 
 Use `Arguably.main(run, Sync; color=:auto)` to style help on stdout and usage

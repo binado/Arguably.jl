@@ -129,6 +129,7 @@ function _command_help(io, T, program, theme)
         end
         print(io, "  ", spec.description)
         isnothing(spec.default) && print(io, " (required)")
+        isnothing(spec.env) || print(io, " [env: ", spec.env, "]")
         println(io)
     end
     return _help_option(io)
@@ -156,7 +157,7 @@ function _check_handler(handler, ::Type{T}) where {T}
 end
 
 """
-    Arguably.main(handler, command, argv=ARGS; program=Arguably._kebab_case(nameof(command)), out=stdout, err=stderr, color=:auto, theme=Arguably.ColorTheme())
+    Arguably.main(handler, command, argv=ARGS; program=Arguably._kebab_case(nameof(command)), out=stdout, err=stderr, color=:auto, theme=Arguably.ColorTheme(), defaults=nothing)
 
 Parse and run a `@command` type or a `@subcommands` group type.
 Verify that `handler` covers every registered command type before parsing.
@@ -169,13 +170,14 @@ handler with `return nothing` if its last expression yields an unrelated integer
 `color` controls help and usage diagnostics using the policy documented by
 [`Arguably.help`](@ref). The policy is applied to the destination stream for
 each message. Use `theme` to customize placeholder and diagnostic prefix
-colors. Handler output is unaffected.
+colors. Handler output is unaffected. See [`Arguably.parse`](@ref) for the
+format and precedence of `defaults`.
 """
-function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr, color = :auto, theme::ColorTheme = ColorTheme()) where {T}
+function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr, color = :auto, theme::ColorTheme = ColorTheme(), defaults = nothing) where {T}
     _check_color(color)
     _check_handler(handler, T)
     parsed = try
-        _parse(T, argv, program)
+        _parse(T, argv, program, defaults)
     catch exc
         if exc isa _HelpTarget
             help(out, exc.command; program = exc.program, color, theme)
