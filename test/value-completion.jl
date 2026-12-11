@@ -29,7 +29,7 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
     @test_throws ArgumentError Arguably.completion(InvalidCompletionHint, :bash)
     bash_driver = raw"""
     source "$1"
-    read -r _ _ _ _ fn _ < <(complete -p tool)
+    read -r _ _ fn _ < <(complete -p tool)
     shift
     COMP_LINE=$1
     replacement=$2

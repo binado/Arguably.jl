@@ -184,7 +184,7 @@ function _bash_completion(io, fn, program)
     print(
         io, raw"""
             local candidate current="${COMP_WORDS[COMP_CWORD]:-}" mode=none inline='' fragment=''
-            local rest="${COMP_LINE:-}" token trimmed i n=0 retained=''
+            local rest="${COMP_LINE:-}" token trimmed i n=0 retained='' paths=0 quote=0
             local replacement="${2-$current}"
             local -a previous=("${COMP_WORDS[@]:1:COMP_CWORD-1}") joined=() matches=()
             # Readline splits --key=value at '='. Rejoin adjacent pieces
@@ -218,23 +218,41 @@ function _bash_completion(io, fn, program)
         io, raw"""
             case "$mode" in
                 directory)
+                    paths=1
                     while IFS= read -r candidate; do matches+=("$candidate"); done < <(compgen -d -- "$fragment")
                     ;;
                 file|fallback|words)
                     if [ "${#matches[@]}" -eq 0 ]; then
+                        paths=1
                         while IFS= read -r candidate; do matches+=("$candidate"); done < <(compgen -f -- "$fragment")
                     fi
                     ;;
             esac
+            if [ -n "${COMP_TYPE:-}" ]; then
+                if [ "$paths" -eq 1 ]; then
+                    # Bash 3.2 has no compopt; quote path candidates ourselves there.
+                    compopt -o filenames 2>/dev/null || quote=1
+                elif [ "$mode" = choices ]; then
+                    # Readline must not turn a choice into a directory path.
+                    quote=1
+                fi
+            fi
             for candidate in "${matches[@]}"; do
+                if [ "$paths" -eq 1 ] && [ "$quote" -eq 1 ] && [ -d "$candidate" ]; then
+                    candidate="${candidate%/}/"
+                fi
                 candidate="$inline$candidate"
-                COMPREPLY+=("${candidate#"$retained"}")
+                candidate=${candidate#"$retained"}
+                if [ "$quote" -eq 1 ]; then
+                    printf -v candidate '%q' "$candidate"
+                fi
+                COMPREPLY+=("$candidate")
             done
             return 0
         }
         """
     )
-    println(io, "complete -o filenames -F ", fn, " '", program, "'")
+    println(io, "complete -F ", fn, " '", program, "'")
     return nothing
 end
 
