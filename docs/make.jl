@@ -21,7 +21,7 @@ makedocs(;
     ],
 )
 
-if get(ENV, "DOCUMENTER_KEY", "") != ""
+if get(ENV, "GITHUB_ACTIONS", "") == "true" && !isempty(get(ENV, "GITHUB_TOKEN", ""))
     DocumenterVitepress.deploydocs(;
         root = @__DIR__,
         repo = REPOSITORY,

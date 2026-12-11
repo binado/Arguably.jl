@@ -117,10 +117,17 @@ julia --project=docs docs/make.jl
 
 Serve `docs/build/1` with a local static web server to browse the generated pages.
 
-The Documentation workflow also builds the site on pull requests. To publish
-from `main` and version tags, set up a [write-enabled deploy key](https://documenter.juliadocs.org/stable/man/hosting/#ssh-deploy-keys). Store the Base64-encoded private key as the
-`DOCUMENTER_KEY` Actions secret. After the first deployment, set GitHub Pages
-to deploy from the root of the `gh-pages` branch.
+The Documentation workflow builds the site on pull requests. Publishing runs
+on pushes to `main` and `v*` version tags, and can be started manually on
+`main`. DocumenterVitepress updates the versioned `gh-pages` tree with the
+built-in `GITHUB_TOKEN`. GitHub Pages then publishes that complete tree from
+the same workflow run.
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**.
+If the `github-pages` environment restricts deployments, allow `main` and
+the release tag pattern `v*` under its deployment branch and tag rules.
+The site retains `/dev/`, `/stable/`, and DocumenterVitepress's version aliases
+under `https://binado.github.io/Arguably.jl/`.
 
 ## License
 
