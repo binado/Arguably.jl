@@ -18,6 +18,7 @@ struct _CommandCompletion
     options::Vector{String}
     flag_letters::String
     value_letters::String
+    repeated_position::Union{Nothing, Int}
 end
 
 struct _CompletionModel
@@ -45,9 +46,11 @@ function _build_completion_model(commands, subcommand_names)
         options = String[]
         flag_letters = value_letters = ""
         position = 0
+        repeated_position = nothing
         for spec in command_spec(command)
             if spec isa PositionalSpec
                 target = "$idx:$position"
+                _is_repeated(spec) && (repeated_position = position)
                 position += 1
             else
                 isnothing(spec.short) || push!(options, "-$(spec.short)")
@@ -74,7 +77,7 @@ function _build_completion_model(commands, subcommand_names)
                 push!(metadata_cases, "        $target) mode=$hint ;;")
             end
         end
-        push!(cmd_entries, _CommandCompletion(idx, options, flag_letters, value_letters))
+        push!(cmd_entries, _CommandCompletion(idx, options, flag_letters, value_letters, repeated_position))
     end
     return _CompletionModel(subcommand_names, cmd_entries, option_values, metadata_cases)
 end
@@ -144,7 +147,7 @@ function _emit_find_helper(io, fn, model::_CompletionModel)
     println(io, fn, "_find() {")
     print(
         io, raw"""
-            local candidate arg key selected=0 position=0 stop=0 pending='' target=''
+            local candidate arg key selected=0 position=0 repeated_position=-1 stop=0 pending='' target=''
             local letter short_rest short_value flag_letters='' value_letters=''
             local prefix="$1"
             local -a options=(-h --help) values=()
@@ -170,6 +173,7 @@ function _emit_find_helper(io, fn, model::_CompletionModel)
         isempty(cmd.options) || println(io, "            options+=(", _shell_words(cmd.options), ")")
         isempty(cmd.flag_letters) || println(io, "            flag_letters='", cmd.flag_letters, "'")
         isempty(cmd.value_letters) || println(io, "            value_letters='", cmd.value_letters, "'")
+        isnothing(cmd.repeated_position) || println(io, "            repeated_position=", cmd.repeated_position)
         println(io, "            ;;")
     end
     println(io, "    esac")
@@ -206,7 +210,7 @@ function _emit_find_helper(io, fn, model::_CompletionModel)
                         continue
                     fi
                 fi
-                position=$((position+1))
+                [ "$position" -eq "$repeated_position" ] || position=$((position+1))
             done
             fragment="$prefix"
             if [ -n "$pending" ]; then

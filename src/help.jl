@@ -138,7 +138,7 @@ function _write_help(io, schema::CommandSchema, program, theme)
     has_optional && print(io, " [options]")
     for spec in positionals
         print(io, " ")
-        printstyled(io, "<", spec.field, ">"; color = theme.highlight)
+        printstyled(io, "<", spec.field, ">", _is_repeated(spec) ? "..." : ""; color = theme.highlight)
     end
     println(io)
     summary = _summary(schema.type)

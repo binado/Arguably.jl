@@ -41,6 +41,27 @@ Parsing returns the command without printing or running it. It throws
 to choose how to report them. A help request carries the generated text in
 `err.text`.
 
+## Collect one or more positional values
+
+Use a vector for the last positional argument. Each value is converted with
+`Arguably.parse_value` for the element type. Options and flags can appear
+between values. After `--`, every remaining token is a positional value.
+
+```@example parse
+@command struct CopyFiles
+    @positional destination::String
+    @positional sources::Vector{String}
+    @flag verbose::Bool
+end
+
+cmd = Arguably.parse(CopyFiles, ["out", "a", "--verbose", "b", "--", "-c"])
+cmd.sources
+```
+
+Help shows `<destination> <sources>...`. Omitting all sources raises
+`Arguably.CLIError`. Shell completions offer the same choices or path hints for
+each source.
+
 ## Give each option once
 
 Arguably rejects an option or flag given more than once instead of letting the

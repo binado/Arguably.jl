@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeatable `AbstractVector{T}` options: each `--name value` is parsed as `T`
   and appended, the default is an empty vector, help shows `--name <T>...`, and
   `choices` and shell completion use the element type.
+- A final `@positional` of type `AbstractVector{T}` collects one or more values
+  parsed as `T`, with help and shell completion for repeated values.
 - Documented, exported `@positional`, `@option` and `@flag` macros. Used outside
   `@command` they throw a clear error, and `Arguably.@option` and the like are
   accepted inside it.
