@@ -327,6 +327,12 @@ end
     @test parse_fetch("-ovq", "src").output == "vq"
     @test !parse_fetch("-ovq", "src").verbose
 
+    # Attach a literal that would otherwise start another option.
+    @test parse_fetch("--output=-v", "src").output == "-v"
+    @test parse_fetch("-o-v", "src").output == "-v"
+    @test parse_fetch("-o", "-x", "src").output == "-x"
+    @test parse_fetch("-o", "-", "src").output == "-"
+
     # Negative numbers stay positionals and values.
     @test parse_fetch("-1").source == "-1"
     @test parse_fetch("-.5").source == "-.5"
@@ -370,6 +376,10 @@ end
             (["src", "-o"], "missing value for --output"),
             (["src", "-vo"], "missing value for --output"),
             (["-o", "--verbose", "src"], "missing value for --output"),
+            (["--output", "-v", "src"], "missing value for --output"),
+            (["-o", "-vq", "src"], "missing value for --output"),
+            (["-vo", "-l2", "src"], "missing value for --output"),
+            (["-o", "--", "src"], "missing value for --output"),
             (["-o", "-h", "src"], "missing value for --output"),
             (["-lx", "src"], "invalid value \"x\" for --level (expected Int64)"),
             (["-r", "2", "src"], "unknown option -r; use -- before a positional starting with -"),

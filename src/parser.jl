@@ -84,6 +84,17 @@ function _expand_short(arg, shorts)
     return tokens
 end
 
+function _token_kind(arg, shorts)
+    (!startswith(arg, '-') || arg == "-") && return :value
+    arg == "--" && return :stop
+    arg in ("-h", "--help") && return :help
+    startswith(arg, "--") && return :long
+    haskey(shorts, arg[2]) && return :short
+    occursin(r"^-(?:\d|\.\d)", arg) && return :value
+    # An undeclared short spelling can be a separate value, but not a positional.
+    return :unknown_short
+end
+
 function _parse_schema(schema::CommandSchema, argv, program)
     specs = schema.specs
     positional = findall(spec -> spec isa PositionalSpec, specs)
@@ -102,14 +113,15 @@ function _parse_schema(schema::CommandSchema, argv, program)
     i = 1
     while i <= length(args)
         arg = args[i]
-        if !stop_options && arg == "--"
+        kind = stop_options ? :value : _token_kind(arg, shorts)
+        if kind === :stop
             stop_options = true
-        elseif !stop_options && arg in ("-h", "--help")
+        elseif kind === :help
             return _HelpTarget(schema, string(program))
-        elseif !stop_options && length(arg) >= 2 && arg[1] == '-' && haskey(shorts, arg[nextind(arg, 1)])
+        elseif kind === :short
             splice!(args, i, _expand_short(arg, shorts))
             continue
-        elseif !stop_options && startswith(arg, "--")
+        elseif kind === :long
             pieces = split(arg, '='; limit = 2)
             name = first(pieces)
             idx, flag_value = get(options, name, (0, false))
@@ -125,7 +137,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
                     last(pieces)
                 else
                     i += 1
-                    if i > length(args) || startswith(args[i], "--") || args[i] == "-h"
+                    if i > length(args) || _token_kind(args[i], shorts) ∉ (:value, :unknown_short)
                         throw(CLIError("missing value for $name"))
                     end
                     args[i]
@@ -138,10 +150,9 @@ function _parse_schema(schema::CommandSchema, argv, program)
                     values[idx] = _convert_argument(spec.type, value, name)
                 end
             end
+        elseif kind === :unknown_short
+            throw(CLIError("unknown option $arg; use -- before a positional starting with -"))
         else
-            if !stop_options && startswith(arg, '-') && arg != "-" && !occursin(r"^-(?:\d|\.\d)", arg)
-                throw(CLIError("unknown option $arg; use -- before a positional starting with -"))
-            end
             next_positional <= length(positional) || throw(CLIError("unexpected argument $(repr(arg))"))
             idx = positional[next_positional]
             spec = specs[idx]
