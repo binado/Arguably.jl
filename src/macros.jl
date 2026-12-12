@@ -175,8 +175,8 @@ function _function_command(definition, source)
             field = has_default ? arg.args[1] : arg
             Meta.isexpr(field, :(::), 2) && field.args[1] isa Symbol ||
                 throw(ArgumentError("command parameters need a name and explicit type"))
-            key, type = field.args
-            kind = !is_keyword ? :positional : type === :Bool ? :flag : :option
+            key = field.args[1]
+            kind = is_keyword ? :option : :positional
             declaration = has_default ? Expr(:(=), field, arg.args[2]) : field
             push!(fields.args, Expr(:macrocall, _FIELD_MARKERS[kind], source, declaration))
             value = :($cmd.$key)
@@ -187,7 +187,7 @@ function _function_command(definition, source)
             end
         end
     end
-    command = _struct_command(Expr(:struct, false, name, fields))
+    command = _struct_command(Expr(:struct, false, name, fields), :_function_schema)
     return quote
         $command
         Base.@__doc__ $(esc(definition))
@@ -195,7 +195,21 @@ function _function_command(definition, source)
     end
 end
 
-function _struct_command(definition)
+# Only function keywords infer flags. Wait for fieldtype to resolve aliases and
+# qualified names, then check the extra spelling introduced by each flag.
+function _function_schema(T, specs)
+    resolved = map(specs) do spec
+        spec isa OptionSpec && spec.type === Bool || return spec
+        default = something(spec.default, () -> false)
+        flag = FlagSpec(spec.field, spec.description, default, spec.short)
+        any(other -> other isa OptionSpec && other.long == flag.negated, specs) &&
+            throw(ArgumentError("duplicate or reserved option $(flag.negated)"))
+        return flag
+    end
+    return CommandSchema(T, resolved)
+end
+
+function _struct_command(definition, schema_ctor = :CommandSchema)
     _, name, body = definition.args
     name isa Symbol || throw(ArgumentError("@command requires a non-parametric struct"))
     fields = Expr(:block)
@@ -269,7 +283,7 @@ function _struct_command(definition)
     end
     isempty(description) || throw(ArgumentError("unused field description"))
     new_struct = Expr(:struct, definition.args[1], name, fields)
-    command_schema_ctor = GlobalRef(@__MODULE__, :CommandSchema)
+    command_schema_ctor = GlobalRef(@__MODULE__, schema_ctor)
     schema_fn = GlobalRef(@__MODULE__, :_schema)
     is_command_fn = GlobalRef(@__MODULE__, :_is_command)
     schema_sym = gensym(:command_schema)

@@ -41,6 +41,22 @@ end
     @test echo(Arguably.parse(Echo, ["hello"])) == "hello"
 end
 
+const Switch = Bool
+
+@command function switches(; verbose::Switch, color::Base.Bool = true)
+    return (verbose, color)
+end
+
+@testset "Resolved Boolean keywords" begin
+    @test switches(Arguably.parse(Switches, String[])) == (false, true)
+    @test switches(Arguably.parse(Switches, ["--verbose", "--no-color"])) == (true, false)
+    @test switches(Arguably.parse(Switches, ["--no-verbose", "--color"])) == (false, true)
+    @test occursin("--verbose / --no-verbose", Arguably.help(Switches))
+    @test_throws ArgumentError @eval @command function conflicting(; debug::Switch, no_debug::String)
+        return nothing
+    end
+end
+
 @testset "Unsupported function signatures" begin
     for signature in (:(bad(x)), :(bad(x::Int = 1)), :(bad(xs::Int...)), :(bad(; x = 1)))
         definition = Expr(:function, signature, Expr(:block))
