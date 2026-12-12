@@ -81,6 +81,11 @@ An option accepts its value as the next argument, `-o out.txt`, or attached,
 letter of a bundle may take a value, as in `-vo out.txt` or `-voout.txt`. A flag
 has no short form that clears it; use `--no-verbose` for that.
 
+If the next argument starts with `--` or a recognized short alias, the parser
+reports a missing value. For example, `--output -v` and `-o -vq` both leave
+`--output` without a value. To pass the literal string `-v`, use `--output=-v`
+or `-o-v`.
+
 An alias must be an ASCII letter other than `h`, which is reserved for help, and
 unique within its command. Digits are not allowed, so negative numbers such as
 `-1` remain positionals and values. Each subcommand has its own aliases. The
