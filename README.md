@@ -5,8 +5,8 @@
 [![code style: runic](https://img.shields.io/badge/code_style-%E1%9A%B1%E1%9A%A2%E1%9A%BE%E1%9B%81%E1%9A%B2-black)](https://github.com/fredrikekre/Runic.jl)
 
 A small, dependency-free prototype for deriving Julia command-line parsers
-from typed structs. Field descriptions become help text without reading the
-original file at runtime.
+from typed structs and functions. Docstrings become help text without reading
+the original file at runtime.
 
 ## Try it
 
@@ -72,7 +72,7 @@ part of the API.
   behind one nominal type in help order. Subcommand names default to kebab-case
   from each type name; pass `"alias" => Cmd` to override one. The group only
   identifies the set: commands do not subtype it, and parsing returns the command
-  itself.
+  itself. Nested subcommand groups are unsupported.
 - Use `Arguably.parse(Type, argv)` and `Arguably.help(Type)` for fine-grained control
   over either a single `@command` or a `@subcommands` group. Parsing itself
   never prints, exits, or runs handlers; it throws `Arguably.CLIError` or
@@ -88,9 +88,26 @@ part of the API.
 - Extend `Arguably.parse_value` for domain-specific types. The default
   conversion uses `Base.parse` plus specializations for `String` and `Symbol`.
 
-The macro, parser, help, completion, and launcher layers are separate so a
-function/docstring frontend can reuse the same parser. That frontend and nested
-subcommand groups are not implemented yet.
+### Function commands
+
+You can also put `@command` on a typed function. Its docstring supplies the
+help summary. Positional parameters become required arguments, keywords
+become options, and `Bool` keywords become flags.
+
+```julia
+using Arguably
+
+"Greet someone by name."
+@command function greet(name::String; loud::Bool = false)
+    println(loud ? uppercase(name) : name)
+end
+
+Arguably.main(greet, Greet, ["Ada", "--loud"])
+```
+
+The macro generates the command type `Greet` and keeps `greet("Ada")` callable.
+See the [getting started guide](docs/src/getting-started.md#declare-a-command-from-a-function)
+for defaults and supported signatures.
 
 ## Development
 
