@@ -1,4 +1,5 @@
 include("macros.jl")
+include("functions.jl")
 include("parser.jl")
 include("help.jl")
 include("launcher.jl")

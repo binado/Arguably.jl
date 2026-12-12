@@ -131,6 +131,7 @@ end
 
 """
     @command struct Name ... end
+    @command function name(arg::Type; option::Type = default) ... end
 
 Declare a command whose fields are marked with one of the following:
 - [`@positional`](@ref): required positional (in declaration order);
@@ -139,10 +140,62 @@ Declare a command whose fields are marked with one of the following:
 
 A string immediately above a declaration becomes its CLI help text. Options and
 flags accept a trailing `short='x'` setting for a one-letter alias.
+
+The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
+and a method that forwards an instance to the original function. Pass both to
+`Arguably.main(sync_files, SyncFiles, args)`. All parameters need explicit types.
+Positionals are required. Keywords become options, except that `Bool` keywords
+become flags. Defaults follow the struct rules and cannot depend on other
+arguments. Use the struct form for field descriptions and short aliases.
 """
 macro command(definition)
-    definition isa Expr && definition.head === :struct ||
-        throw(ArgumentError("@command expects a plain struct definition"))
+    if Meta.isexpr(definition, :function)
+        return _function_command(definition, __source__)
+    end
+    Meta.isexpr(definition, :struct) ||
+        throw(ArgumentError("@command expects a plain struct or function definition"))
+    return _struct_command(definition)
+end
+
+function _function_command(definition, source)
+    signature = definition.args[1]
+    Meta.isexpr(signature, :call) && signature.args[1] isa Symbol ||
+        throw(ArgumentError("@command requires a plain function signature"))
+    fn, positionals... = signature.args
+    name = Symbol(join(uppercasefirst.(split(string(fn), '_'))))
+    name === fn && throw(ArgumentError("function name must differ from generated command type $name"))
+    keywords = !isempty(positionals) && Meta.isexpr(first(positionals), :parameters) ? popfirst!(positionals).args : ()
+
+    fields = Expr(:block)
+    cmd = gensym(:cmd)
+    call = Expr(:call, fn, Expr(:parameters))
+    for (is_keyword, parameters) in ((false, positionals), (true, keywords))
+        for arg in parameters
+            has_default = Meta.isexpr(arg, :kw)
+            field = has_default ? arg.args[1] : arg
+            Meta.isexpr(field, :(::), 2) && field.args[1] isa Symbol ||
+                throw(ArgumentError("command parameters need a name and explicit type"))
+            key, type = field.args
+            kind = !is_keyword ? :positional : type === :Bool ? :flag : :option
+            declaration = has_default ? Expr(:(=), field, arg.args[2]) : field
+            push!(fields.args, Expr(:macrocall, _FIELD_MARKERS[kind], source, declaration))
+            value = :($cmd.$key)
+            if is_keyword
+                push!(call.args[2].args, Expr(:kw, key, value))
+            else
+                push!(call.args, value)
+            end
+        end
+    end
+    command = _struct_command(Expr(:struct, false, name, fields))
+    return quote
+        $command
+        Base.@__doc__ $(esc(definition))
+        $(esc(:($fn($cmd::$name) = $call)))
+    end
+end
+
+function _struct_command(definition)
     _, name, body = definition.args
     name isa Symbol || throw(ArgumentError("@command requires a non-parametric struct"))
     fields = Expr(:block)
