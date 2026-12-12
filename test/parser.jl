@@ -1,0 +1,430 @@
+module ParserTests
+
+using Arguably
+using Test
+
+const DEFAULT_COUNT = 3
+
+"Inspect a simulated catalog."
+@command struct Inspect
+    "Catalog identifier."
+    @positional catalog::String
+    "Scale to apply."
+    @positional scale::Float64
+    "Number of attempts."
+    @option retries::Int = DEFAULT_COUNT
+    "Print extra details."
+    @flag verbose::Bool
+end
+
+@command struct Required
+    @option output_file::String
+end
+
+@command struct Empty end
+
+@command struct Defaults
+    @flag decorate::Bool = true
+end
+
+struct Key
+    text::String
+end
+Arguably.parse_value(::Type{Key}, text::AbstractString) = Key(uppercase(text))
+
+@command struct Custom
+    @positional key::Key
+end
+
+@enum OutputFormat json = 7 csv = 1
+
+@command struct ChoiceOptions
+    "Output encoding."
+    @option format::OutputFormat = json
+end
+
+@command struct ChoicePositional
+    "Output encoding."
+    @positional format::OutputFormat
+end
+
+struct Alignment
+    value::Symbol
+end
+
+Arguably.choices(::Type{Alignment}) = ("left", "right")
+function Arguably.parse_value(::Type{Alignment}, text::AbstractString)
+    text in Arguably.choices(Alignment) || throw(ArgumentError("invalid alignment"))
+    return Alignment(Symbol(text))
+end
+
+@command struct CustomChoices
+    @option alignment::Alignment
+end
+
+"Export catalog data."
+@command struct ExportCatalog
+    @option output_file::String
+end
+
+@command struct HTTPServer
+    @option port::Int = 8080
+end
+
+"Manage simulated catalogs."
+@subcommands CatalogTool Inspect ExportCatalog
+@subcommands ReversedTool ExportCatalog Inspect
+@subcommands AliasedTool Inspect "export" => Required HTTPServer
+@subcommands SingleGroup Inspect
+
+@enum Level low high
+
+@command struct Optionals
+    "Maximum number of rows."
+    @option limit::Union{Nothing, Int} = nothing
+    "Minimum level."
+    @option level::Union{Nothing, Level} = nothing
+    @option separator::Char = ','
+end
+
+"Build artifacts."
+@command struct Repeated
+    "Tag to attach."
+    @option tags::Vector{String}
+    "Port to expose."
+    @option ports::AbstractVector{Int} = [80, 443]
+    "Output encoding."
+    @option formats::Vector{OutputFormat}
+    @option name::String = "build"
+end
+
+@command struct Anything
+    @option value::Any = nothing
+end
+
+struct Unparseable
+    x::Int
+end
+
+@command struct UsesUnparseable
+    @positional value::Unparseable
+end
+
+struct Buggy
+    x::Int
+end
+Arguably.parse_value(::Type{Buggy}, text::AbstractString) = Buggy(text)  # wrong type: a MethodError
+
+@command struct UsesBuggy
+    @positional value::Buggy
+end
+
+"Fetch a resource."
+@command struct Fetch
+    "Resource to fetch."
+    @positional source::String
+    "Write output to a file."
+    @option output::String = "-" short = 'o'
+    "Nesting level."
+    @option level::Int = 0 short = 'l'
+    "Print progress."
+    @flag verbose::Bool short = 'v'
+    @flag quiet::Bool short = 'q'
+    "Number of attempts."
+    @option retries::Int = 1
+    "Tags to attach."
+    @option tags::Vector{String} short = 't'
+end
+
+@command struct ShortFlag
+    @flag verbose::Bool short = 'v'
+end
+
+@command struct ShortOption
+    @option version::OutputFormat = json short = 'v'
+end
+
+@subcommands ShortTool "flag" => ShortFlag "option" => ShortOption
+
+@testset "Typed results and defaults" begin
+    parsed = Arguably.parse(Inspect, ["sample", "-1.25"])
+    @test parsed isa Inspect
+    @test parsed.catalog == "sample"
+    @test parsed.scale == -1.25
+    @test parsed.retries == DEFAULT_COUNT
+    @test !parsed.verbose
+    parsed = Arguably.parse(Inspect, ["--retries=-2", "--verbose", "sample", "1"])
+    @test parsed.retries == -2
+    @test parsed.verbose
+    @test Arguably.parse(Inspect, ["--", "--catalog", "1"]).catalog == "--catalog"
+    @test Arguably.parse(Required, ["--output-file", "x"]).output_file == "x"
+    @test Arguably.parse(Required, ["--output-file=--"]).output_file == "--"
+    @test Arguably.parse(Empty, String[]) isa Empty
+    @test Arguably.parse(Defaults, String[]).decorate
+    @test !Arguably.parse(Defaults, ["--no-decorate"]).decorate
+    @test Arguably.parse(Custom, ["abc"]).key.text == "ABC"
+end
+
+@testset "Typed choices" begin
+    @test Arguably.choices(OutputFormat) == ("json", "csv")
+    @test Arguably.choices(String) === ()
+    @test Arguably.parse_value(OutputFormat, "csv") === csv
+    @test_throws ArgumentError Arguably.parse_value(OutputFormat, "1")
+    @test Arguably.parse(ChoiceOptions, String[]).format === json
+    @test Arguably.parse(ChoiceOptions, ["--format=csv"]).format === csv
+    @test Arguably.parse(ChoiceOptions, ["--format", "csv"]).format === csv
+    @test Arguably.parse(ChoicePositional, ["csv"]).format === csv
+    @test Arguably.parse(CustomChoices, ["--alignment", "right"]).alignment.value === :right
+    @test occursin("Output encoding. [possible values: \"json\", \"csv\"]", Arguably.help(ChoiceOptions))
+    @test occursin("Output encoding. [possible values: \"json\", \"csv\"]", Arguably.help(ChoicePositional))
+    @test occursin("[possible values: \"left\", \"right\"]", Arguably.help(CustomChoices))
+    @test !occursin("possible values", Arguably.help(Inspect))
+    for value in ("CSV", "1", "xml")
+        err = try
+            Arguably.parse(ChoiceOptions, ["--format", value]; program = "example export")
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.program == "example export"
+        @test err.message == "invalid value $(repr(value)) for --format (expected one of: \"json\", \"csv\")"
+    end
+    @test_throws Arguably.CLIError Arguably.parse(ChoicePositional, ["xml"])
+    @test_throws Arguably.CLIError Arguably.parse(CustomChoices, ["--alignment", "center"])
+end
+
+@testset "Optional values and conversion" begin
+    parsed = Arguably.parse(Optionals, String[])
+    @test isnothing(parsed.limit) && isnothing(parsed.level)
+    @test parsed.separator == ','
+    parsed = Arguably.parse(Optionals, ["--limit", "3", "--level=high", "--separator", ";"])
+    @test parsed.limit == 3
+    @test parsed.level === high
+    @test parsed.separator == ';'
+    @test Arguably.choices(Union{Nothing, Level}) == ("low", "high")
+    help = Arguably.help(Optionals)
+    @test occursin("--limit <Int64>  Maximum number of rows.", help)
+    @test occursin("Minimum level. [possible values: \"low\", \"high\"]", help)
+    for (argv, message) in (
+            (["--limit", "x"], "invalid value \"x\" for --limit (expected Int64)"),
+            (["--level", "mid"], "invalid value \"mid\" for --level (expected one of: \"low\", \"high\")"),
+            (["--separator", "ab"], "invalid value \"ab\" for --separator (expected Char)"),
+        )
+        err = try
+            Arguably.parse(Optionals, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+    # `Union{Nothing, Any}` is `Any`: the optional methods must not forward to themselves.
+    @test Arguably.choices(Any) === ()
+    @test isnothing(Arguably.parse(Anything, String[]).value)
+    @test occursin("--value <Any>", Arguably.help(Anything))
+    @test occursin("--value", Arguably.completion(Anything, :bash))
+    @test_throws MethodError Arguably.parse_value(Any, "x")
+    # A missing converter or a bug in one is a programming error, not bad input.
+    @test_throws MethodError Arguably.parse(UsesUnparseable, ["1"])
+    @test_throws MethodError Arguably.parse(UsesBuggy, ["1"])
+end
+
+@testset "Repeatable vector options" begin
+    parsed = Arguably.parse(Repeated, String[])
+    @test parsed.tags == String[] && parsed.tags isa Vector{String}
+    @test parsed.ports == [80, 443]
+    @test parsed.formats == OutputFormat[]
+    # A fresh vector on each parse, so callers may mutate it.
+    @test Arguably.parse(Repeated, String[]).tags !== parsed.tags
+    parsed = Arguably.parse(Repeated, ["--tags", "a", "--tags=b", "--ports", "8080", "--tags", "a"])
+    @test parsed.tags == ["a", "b", "a"]
+    # Given values replace the default rather than extend it.
+    @test parsed.ports == [8080]
+    parsed = Arguably.parse(Repeated, ["--formats=csv", "--formats", "json"])
+    @test parsed.formats == [csv, json]
+    @test Arguably.choices(Vector{OutputFormat}) == ("json", "csv")
+    @test Arguably.choices(AbstractVector{OutputFormat}) == ("json", "csv")
+    @test Arguably.choices(Vector{String}) === ()
+    help = Arguably.help(Repeated)
+    @test occursin("--tags <String>...  Tag to attach.\n", help)
+    @test occursin("--ports <Int64>...  Port to expose.\n", help)
+    @test occursin("--formats <$(OutputFormat)>...  Output encoding. [possible values: \"json\", \"csv\"]\n", help)
+    @test !occursin("(required)", help)
+    for (argv, message) in (
+            (["--ports", "80", "--ports", "x"], "invalid value \"x\" for --ports (expected Int64)"),
+            (["--formats", "xml"], "invalid value \"xml\" for --formats (expected one of: \"json\", \"csv\")"),
+            (["--tags"], "missing value for --tags"),
+            (["--name", "a", "--name", "b"], "option --name was given twice"),
+        )
+        err = try
+            Arguably.parse(Repeated, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+end
+
+@testset "Parse errors" begin
+    @test_throws Arguably.HelpRequested Arguably.parse(Inspect, ["--help"])
+    for argv in (
+            ["--unknown"], ["--retries", "--verbose"], ["--retries=wat", "a", "1"],
+            ["--verbose", "--verbose", "a", "1"], ["--verbose=false", "a", "1"], ["a", "1", "extra"],
+        )
+        @test_throws Arguably.CLIError Arguably.parse(Inspect, argv)
+    end
+    @test_throws Arguably.CLIError Arguably.parse(Required, String[])
+end
+
+@testset "Repeated options" begin
+    conflict = "option --verbose and --no-verbose conflict"
+    for (argv, message) in (
+            (["--verbose", "--no-verbose"], conflict),
+            (["--no-verbose", "--verbose"], conflict),
+            (["--verbose", "--verbose"], "option --verbose was given twice"),
+            (["--no-verbose", "--no-verbose"], "option --no-verbose was given twice"),
+            (["--retries", "1", "--retries", "2"], "option --retries was given twice"),
+            (["--retries=1", "--retries=2"], "option --retries was given twice"),
+            (["--retries=1", "--retries", "2"], "option --retries was given twice"),
+        )
+        err = try
+            Arguably.parse(Inspect, ["a", "1", argv...])
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+end
+
+@testset "Short aliases" begin
+    parse_fetch(argv...) = Arguably.parse(Fetch, collect(argv))
+    function fetch_error(argv...)
+        return try
+            parse_fetch(argv...)
+        catch err
+            err
+        end
+    end
+
+    parsed = parse_fetch("src")
+    @test parsed.output == "-" && parsed.level == 0 && !parsed.verbose && !parsed.quiet
+    @test parse_fetch("-o", "out.txt", "src").output == "out.txt"
+    @test parse_fetch("-oout.txt", "src").output == "out.txt"
+    @test parse_fetch("src", "-o--").output == "--"
+    @test parse_fetch("-o-", "src").output == "-"
+    @test parse_fetch("-v", "src").verbose
+    for argv in (["-vq", "src"], ["-qv", "src"], ["-v", "-q", "src"], ["-v", "--quiet", "src"])
+        parsed = Arguably.parse(Fetch, argv)
+        @test parsed.verbose && parsed.quiet
+    end
+    for argv in (["-vo", "out", "src"], ["-voout", "src"], ["-vqoout", "src"], ["src", "-qvo", "out"])
+        parsed = Arguably.parse(Fetch, argv)
+        @test parsed.verbose && parsed.output == "out"
+    end
+    # The value of a short option is the rest of the bundle, letters included.
+    @test parse_fetch("-ovq", "src").output == "vq"
+    @test !parse_fetch("-ovq", "src").verbose
+
+    # Negative numbers stay positionals and values.
+    @test parse_fetch("-1").source == "-1"
+    @test parse_fetch("-.5").source == "-.5"
+    @test parse_fetch("-l", "-3", "src").level == -3
+    @test parse_fetch("-l-3", "src").level == -3
+    @test parse_fetch("-vl-3", "src").level == -3
+    @test parse_fetch("-o", "-2", "-v", "src").output == "-2"
+    @test parse_fetch("--", "-v").source == "-v"
+
+    # Help stays reserved, also inside a bundle.
+    @test_throws Arguably.HelpRequested parse_fetch("-h")
+    @test_throws Arguably.HelpRequested parse_fetch("-vh")
+    @test_throws Arguably.HelpRequested parse_fetch("src", "-hv")
+
+    # Either spelling reaches the duplicate check, and diagnostics use the long spelling.
+    twice = "option --verbose was given twice"
+    conflict = "option --verbose and --no-verbose conflict"
+    for (argv, message) in (
+            (["-v", "-v", "src"], twice), (["-vv", "src"], twice), (["-v", "--verbose", "src"], twice),
+            (["--verbose", "-v", "src"], twice), (["-v", "--no-verbose", "src"], conflict),
+            (["--no-verbose", "-v", "src"], conflict), (["-qv", "--no-verbose", "src"], conflict),
+            (["-o", "a", "--output", "b", "src"], "option --output was given twice"),
+            (["-oa", "-ob", "src"], "option --output was given twice"),
+        )
+        err = fetch_error(argv...)
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+
+    # A repeatable vector option collects through either spelling.
+    @test parse_fetch("src").tags == String[]
+    @test parse_fetch("-t", "a", "-t", "b", "src").tags == ["a", "b"]
+    @test parse_fetch("-ta", "-tb", "src").tags == ["a", "b"]
+    @test parse_fetch("-vta", "--tags", "b", "-t", "c", "src").tags == ["a", "b", "c"]
+
+    for (argv, message) in (
+            (["-x"], "unknown option -x; use -- before a positional starting with -"),
+            (["-xv"], "unknown option -xv; use -- before a positional starting with -"),
+            (["-vx", "src"], "unknown option -x in -vx"),
+            (["-v=1", "src"], "unknown option -= in -v=1"),
+            (["src", "-o"], "missing value for --output"),
+            (["src", "-vo"], "missing value for --output"),
+            (["-o", "--verbose", "src"], "missing value for --output"),
+            (["-o", "-h", "src"], "missing value for --output"),
+            (["-lx", "src"], "invalid value \"x\" for --level (expected Int64)"),
+            (["-r", "2", "src"], "unknown option -r; use -- before a positional starting with -"),
+        )
+        err = fetch_error(argv...)
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+
+    # Aliases belong to each command schema.
+    @test Arguably.parse(ShortTool, ["flag", "-v"]).verbose
+    @test Arguably.parse(ShortTool, ["option", "-v", "csv"]).version === csv
+    @test Arguably.parse(ShortTool, ["option", "-vcsv"]).version === csv
+    @test_throws Arguably.CLIError Arguably.parse(ShortTool, ["-v", "flag"])
+    @test_throws Arguably.CLIError Arguably.parse(ShortTool, ["flag", "-v", "csv"])
+end
+
+@testset "Subcommands" begin
+    @test Arguably.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
+    @test Arguably.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)
+    @test Arguably.subcommands(AliasedTool) == (
+        "inspect" => Inspect, "export" => Required, "http-server" => HTTPServer,
+    )
+    @test Arguably.subcommands(SingleGroup) == ("inspect" => Inspect,)
+
+    parsed_inspect = Arguably.parse(CatalogTool, ["inspect", "sample", "2.5"])
+    @test parsed_inspect isa Inspect
+    @test parsed_inspect.catalog == "sample"
+
+    parsed_export = Arguably.parse(CatalogTool, ["export-catalog", "--output-file", "out.csv"])
+    @test parsed_export isa ExportCatalog
+    @test parsed_export.output_file == "out.csv"
+
+    parsed_alias = Arguably.parse(AliasedTool, ["export", "--output-file", "x"])
+    @test parsed_alias isa Required && parsed_alias.output_file == "x"
+    @test Arguably.parse(AliasedTool, ["http-server"]).port == 8080
+
+    @test_throws Arguably.HelpRequested Arguably.parse(CatalogTool, String[])
+    @test_throws Arguably.HelpRequested Arguably.parse(CatalogTool, ["--help"])
+    @test_throws Arguably.HelpRequested Arguably.parse(CatalogTool, ["inspect", "-h"])
+    @test_throws Arguably.CLIError Arguably.parse(CatalogTool, ["missing"])
+end
+
+@testset "Program name in errors" begin
+    function program_of(T, argv)
+        return try
+            Arguably.parse(T, argv; program = "tool")
+        catch err
+            err.program
+        end
+    end
+    @test program_of(CatalogTool, ["missing"]) == "tool"
+    @test program_of(CatalogTool, ["inspect", "a", "wat"]) == "tool inspect"
+    @test program_of(Required, String[]) == "tool"
+    @test isnothing(Arguably.CLIError("custom").program)
+end
+
+end

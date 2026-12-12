@@ -1,0 +1,159 @@
+module LauncherTests
+
+using Arguably
+using Test
+
+"Inspect a simulated catalog."
+@command struct Inspect
+    "Catalog identifier."
+    @positional catalog::String
+    "Scale to apply."
+    @positional scale::Float64
+    "Number of attempts."
+    @option retries::Int = 3
+    "Print extra details."
+    @flag verbose::Bool
+end
+
+"Export catalog data."
+@command struct ExportCatalog
+    @option output_file::String
+end
+
+"Fetch a resource."
+@command struct Fetch
+    "Resource to fetch."
+    @positional source::String
+    "Write output to a file."
+    @option output::String = "-" short = 'o'
+    "Nesting level."
+    @option level::Int = 0 short = 'l'
+    "Print progress."
+    @flag verbose::Bool short = 'v'
+    @flag quiet::Bool short = 'q'
+    "Number of attempts."
+    @option retries::Int = 1
+    "Tags to attach."
+    @option tags::Vector{String} short = 't'
+end
+
+struct NotACommand
+    x::Int
+end
+
+"Manage simulated catalogs."
+@subcommands CatalogTool Inspect ExportCatalog
+
+incomplete_handler(::Inspect) = :ok
+
+complete_handler(cmd::Inspect) = (:inspect, cmd.catalog)
+complete_handler(cmd::ExportCatalog) = (:export, cmd.output_file)
+
+throwing_handler(::Inspect) = error("boom")
+throwing_handler(::ExportCatalog) = :ok
+
+@testset "Launcher" begin
+    out, err = IOBuffer(), IOBuffer()
+    received = Any[]
+    handler = Base.Fix1(push!, received)
+
+    @test Arguably.main(handler, CatalogTool, ["--help"]; program = "tool", out, err, color = :never) == 0
+    help_text = String(take!(out))
+    @test occursin("Usage: tool <command> [arguments]", help_text)
+    @test occursin("Manage simulated catalogs.", help_text)
+    @test occursin("Inspect a simulated catalog.", help_text)
+    @test isempty(received)
+
+    @test Arguably.main(handler, CatalogTool, ["-h"]; program = "tool", out, err, color = :never) == 0
+    @test occursin("Usage: tool <command> [arguments]", String(take!(out)))
+    @test isempty(take!(err))
+
+    @test Arguably.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err, color = :never) == 0
+    @test occursin("Usage: tool inspect", String(take!(out)))
+
+    @test Arguably.main(handler, CatalogTool, ["missing"]; program = "tool", out, err, color = :never) == 2
+    @test occursin("tool: unknown command", String(take!(err)))
+
+    argv = ["inspect", "a", "1", "--no-verbose", "--verbose"]
+    @test Arguably.main(handler, CatalogTool, argv; program = "tool", out, err, color = :never) == 2
+    @test String(take!(err)) ==
+        "tool inspect: option --verbose and --no-verbose conflict\nTry 'tool inspect --help' for more information.\n"
+
+    @test Arguably.main(handler, CatalogTool, ["inspect"]; program = "tool", out, err, color = :never) == 2
+    @test String(take!(err)) ==
+        "tool inspect: missing required argument catalog\nTry 'tool inspect --help' for more information.\n"
+    @test isempty(take!(out))
+    @test isempty(received)
+
+    @test Arguably.main(handler, CatalogTool, ["inspect", "a", "1"]; program = "tool", out, err, color = :never) == 0
+    @test only(received) isa Inspect
+
+    @test Arguably.main(complete_handler, CatalogTool, ["export-catalog", "--output-file=a"]; out, err) == 0
+
+    seen = Ref{Any}(nothing)
+    @test Arguably.main(Inspect, ["sample", "1.5"]; out, err) do cmd
+        seen[] = cmd
+    end == 0
+    @test seen[] isa Inspect && seen[].catalog == "sample"
+
+    @test_throws ArgumentError Arguably.main(incomplete_handler, CatalogTool, ["--help"]; out, err)
+    @test_throws ArgumentError Arguably.main(incomplete_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    @test_throws ArgumentError Arguably.main(incomplete_handler, ExportCatalog, String[]; out, err)
+    @test_throws ArgumentError Arguably.main(handler, NotACommand, String[]; out, err)
+    group_handler(::CatalogTool) = nothing
+    @test_throws "Commands are not subtypes of" Arguably.main(group_handler, CatalogTool, String[]; out, err)
+
+    for (result, status) in ((3, 3), (0x02, 2), (nothing, 0), (true, 0), (false, 0), ("text", 0))
+        @test Arguably.main(_ -> result, Inspect, ["a", "1"]; out, err) == status
+    end
+    @test_throws ErrorException Arguably.main(throwing_handler, CatalogTool, ["inspect", "a", "1"]; out, err)
+    # Parser exception types raised by a handler are not parse failures.
+    for exception in (Arguably.CLIError("from handler"), Arguably.HelpRequested("from handler"))
+        @test_throws typeof(exception) Arguably.main(Inspect, ["a", "1"]; out, err) do _
+            throw(exception)
+        end
+    end
+end
+
+@testset "Short alias launcher" begin
+    out, err = IOBuffer(), IOBuffer()
+    received = Any[]
+    handler = Base.Fix1(push!, received)
+    help = Arguably.help(Fetch)
+
+    @test Arguably.main(handler, Fetch, ["-vqoout", "src"]; out, err, color = :never) == 0
+    @test only(received).output == "out"
+    for (argv, message) in (
+            (["-x"], "unknown option -x; use -- before a positional starting with -"),
+            (["-vx"], "unknown option -x in -vx"),
+            (["src", "-o"], "missing value for --output"),
+        )
+        @test Arguably.main(handler, Fetch, argv; out, err, color = :never) == 2
+        @test String(take!(err)) == "fetch: $message\nTry 'fetch --help' for more information.\n"
+        @test isempty(take!(out))
+    end
+    @test Arguably.main(handler, Fetch, ["-vh"]; out, err, color = :never) == 0
+    @test String(take!(out)) == help
+    @test isempty(take!(err))
+    @test length(received) == 1
+end
+
+@testset "Handler exit status" begin
+    project = joinpath(@__DIR__, "..")
+    script = """
+    using Arguably
+    @command struct Fail end
+    handle(::Fail) = 3
+    function (@main)(args)
+        return Arguably.main(handle, Fail, args)
+    end
+    """
+    mktemp() do path, io
+        write(io, script)
+        close(io)
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $path`
+        @test run(ignorestatus(cmd)).exitcode == 3
+    end
+end
+
+end
