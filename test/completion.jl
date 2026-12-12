@@ -1,3 +1,41 @@
+module CompletionTests
+
+using Arguably
+using Test
+
+@enum OutputFormat json = 7 csv = 1
+
+@command struct Inspect
+    @positional catalog::String
+    @positional scale::Float64
+    @option retries::Int = 3
+    @flag verbose::Bool
+end
+
+@command struct Required
+    @option output_file::String
+end
+
+@command struct HTTPServer
+    @option port::Int = 8080
+end
+
+@subcommands AliasedTool Inspect "export" => Required HTTPServer
+
+@command struct ShortFlag
+    @flag verbose::Bool short = 'v'
+end
+
+@command struct ShortOption
+    @option version::OutputFormat = json short = 'v'
+end
+
+@subcommands ShortTool "flag" => ShortFlag "option" => ShortOption
+
+struct NotACommand
+    x::Int
+end
+
 @testset "Static shell completions" begin
     @test_throws ArgumentError Arguably.completion(Inspect, :fish)
     @test_throws ArgumentError Arguably.completion(Inspect, :bash; program = "bad;command")
@@ -90,4 +128,6 @@
             @test read(`$executable -c $driver completion-test $path --re`, String) == "--retries\n"
         end
     end
+end
+
 end

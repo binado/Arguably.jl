@@ -66,7 +66,8 @@ part of the API.
 - Use `@option` for `--long-name value` or `--long-name=value`. An option with no
   default is required. Field underscores become hyphens.
 - Use `@flag` for Boolean switches; `--no-name` explicitly disables one.
-- Use `--` to stop option recognition. Short aliases other than `-h` are out of scope.
+- Use `--` to stop option recognition. Add `short='x'` after `@option` or `@flag`
+  for a one-letter alias (`-h` is reserved for help).
 - Use `@subcommands Group Cmd1 Cmd2 ...` to group independent `@command` structs
   behind one nominal type in help order. Subcommand names default to kebab-case
   from each type name; pass `"alias" => Cmd` to override one. The group only
@@ -87,9 +88,9 @@ part of the API.
 - Extend `Arguably.parse_value` for domain-specific types. The default
   conversion uses `Base.parse` plus specializations for `String` and `Symbol`.
 
-The macro, parser and launcher are separate so a function/docstring frontend
-can reuse the same parser. That frontend, nested commands, custom short
-aliases, repeatable arguments, and completions are not implemented yet.
+The macro, parser, help, completion, and launcher layers are separate so a
+function/docstring frontend can reuse the same parser. That frontend and nested
+subcommand groups are not implemented yet.
 
 ## Development
 
