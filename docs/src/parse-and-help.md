@@ -29,6 +29,12 @@ explicit vector to read the real command line.
 print(Arguably.help(Rectangle))
 ```
 
+The usage line lists each required option by its long name and value type.
+For example, removing the default from `height` changes the usage line to
+`Usage: rectangle --height <Int64> <width>` on a 64-bit system. The
+`[options]` placeholder covers flags and options with defaults. It disappears
+when the command has neither.
+
 Parsing returns the command without printing or running it. It throws
 [`Arguably.CLIError`](@ref) on invalid arguments and
 [`Arguably.HelpRequested`](@ref) for `--help`. You can catch those exceptions

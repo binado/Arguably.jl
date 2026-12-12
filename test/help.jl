@@ -19,6 +19,13 @@ end
     @option output_file::String
 end
 
+@command struct Publish
+    @positional file::String
+    @flag verbose::Bool
+    "Where to publish."
+    @option destination::String short = 'd'
+end
+
 "Export catalog data."
 @command struct ExportCatalog
     @option output_file::String
@@ -54,7 +61,12 @@ complete_handler(cmd::ExportCatalog) = (:export, cmd.output_file)
     @test occursin("Inspect a simulated catalog.", help)
     @test occursin("Catalog identifier.", help)
     @test occursin("Number of attempts.", help)
-    @test !occursin("No documentation found", Arguably.help(Required))
+    required_help = Arguably.help(Required)
+    @test !occursin("No documentation found", required_help)
+    @test startswith(required_help, "Usage: required --output-file <String>\n")
+    publish_help = Arguably.help(Publish)
+    @test startswith(publish_help, "Usage: publish --destination <String> [options] <file>\n")
+    @test occursin("  -d, --destination <String>  Where to publish. (required)", publish_help)
 
     fetch_help = Arguably.help(Fetch)
     @test occursin("\n  -o, --output <String>  Write output to a file.\n", fetch_help)
