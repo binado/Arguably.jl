@@ -229,6 +229,34 @@ end
     @test_throws MethodError Arguably.parse(UsesBuggy, ["1"])
 end
 
+@command struct CopyKeys
+    @positional destination::String
+    @positional sources::Vector{Key}
+    @option count::Int = 1
+    @flag verbose::Bool
+end
+
+@command struct Formats
+    @positional formats::AbstractVector{OutputFormat}
+end
+
+@testset "Trailing vector positionals" begin
+    parsed = Arguably.parse(CopyKeys, ["out", "a", "--count", "2", "b", "--verbose", "--", "--help"])
+    @test parsed.destination == "out"
+    @test parsed.sources == Key[Key("A"), Key("B"), Key("--HELP")]
+    @test parsed.count == 2 && parsed.verbose
+    @test occursin("<destination> <sources>...", Arguably.help(CopyKeys))
+    @test Arguably.parse(Formats, ["json"]).formats == [json]
+    @test Arguably.parse(Formats, ["json", "csv"]).formats == [json, csv]
+    @test_throws "missing required argument sources" Arguably.parse(CopyKeys, ["out", "--verbose"])
+    @test_throws "invalid value \"xml\" for formats (expected one of: \"json\", \"csv\")" Arguably.parse(Formats, ["csv", "xml"])
+    @test_throws ArgumentError @eval @command struct MisplacedVector
+        @positional sources::Vector{String}
+        @flag verbose::Bool
+        @positional destination::String
+    end
+end
+
 @testset "Repeatable vector options" begin
     parsed = Arguably.parse(Repeated, String[])
     @test parsed.tags == String[] && parsed.tags isa Vector{String}

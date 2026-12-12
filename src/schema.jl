@@ -51,7 +51,7 @@ _label(spec::PositionalSpec) = string(spec.field)
 _label(spec::Union{OptionSpec, FlagSpec}) = spec.long
 
 _is_repeated(::ArgumentSpec) = false
-_is_repeated(spec::OptionSpec) = spec.type <: AbstractVector
+_is_repeated(spec::Union{PositionalSpec, OptionSpec}) = spec.type <: AbstractVector
 
 _is_required(::PositionalSpec) = true
 _is_required(spec::OptionSpec) = isnothing(spec.default)
@@ -62,6 +62,16 @@ abstract type CLISchema end
 struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
     type::Type{T}
     specs::S
+
+    function CommandSchema(type::Type{T}, specs::S) where {T, S <: Tuple{Vararg{ArgumentSpec}}}
+        repeated = false
+        for spec in specs
+            spec isa PositionalSpec || continue
+            repeated && throw(ArgumentError("only the last positional argument may be a vector"))
+            repeated = _is_repeated(spec)
+        end
+        return new{T, S}(type, specs)
+    end
 end
 
 struct GroupSchema{T, C <: Tuple{Vararg{Pair{String, <:Type}}}} <: CLISchema
@@ -143,7 +153,7 @@ choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances
 # `Nothing <: T` detects that case, where there is no narrower type to forward to.
 choices(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? () : choices(T)
 
-# An `AbstractVector{T}` option is repeatable and lists the choices of `T`.
+# An `AbstractVector{T}` argument is repeatable and lists the choices of `T`.
 choices(::Type{V}) where {V <: AbstractVector} = choices(eltype(V))
 
 _format_choices(accepted) = join(map(repr, accepted), ", ")

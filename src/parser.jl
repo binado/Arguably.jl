@@ -16,6 +16,13 @@ function _convert_argument(T, text, label)
     end
 end
 
+function _push_argument!(values, idx, spec, text, label)
+    element_type = eltype(spec.type)
+    isassigned(values, idx) || (values[idx] = element_type[])
+    push!(values[idx], _convert_argument(element_type, text, label))
+    return nothing
+end
+
 """
     Arguably.parse(T, argv=ARGS; program=Arguably._kebab_case(nameof(T)))
 
@@ -131,9 +138,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
                     args[i]
                 end
                 if repeated
-                    element_type = eltype(spec.type)
-                    isassigned(values, idx) || (values[idx] = element_type[])
-                    push!(values[idx], _convert_argument(element_type, value, name))
+                    _push_argument!(values, idx, spec, value, name)
                 else
                     values[idx] = _convert_argument(spec.type, value, name)
                 end
@@ -145,8 +150,12 @@ function _parse_schema(schema::CommandSchema, argv, program)
             next_positional <= length(positional) || throw(CLIError("unexpected argument $(repr(arg))"))
             idx = positional[next_positional]
             spec = specs[idx]
-            values[idx] = _convert_argument(spec.type, arg, _label(spec))
-            next_positional += 1
+            if _is_repeated(spec)
+                _push_argument!(values, idx, spec, arg, _label(spec))
+            else
+                values[idx] = _convert_argument(spec.type, arg, _label(spec))
+                next_positional += 1
+            end
         end
         i += 1
     end

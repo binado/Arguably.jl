@@ -58,7 +58,8 @@ _misplaced_marker(marker) =
     @positional name::Type
 
 Mark a required positional argument inside an [`@command`](@ref) struct. Positionals
-are read in declaration order and cannot have defaults.
+are read in declaration order and cannot have defaults. The last positional
+may have type `AbstractVector{T}` to collect one or more values parsed as `T`.
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
