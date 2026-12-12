@@ -62,3 +62,35 @@ Options:
   --loud / --no-loud  Print the greeting in uppercase.
   -h, --help  Show this help.
 ```
+
+## Declare a command from a function
+
+For a small CLI, replace the struct and handler above with a single function.
+The same `@main` entry point works unchanged.
+
+```julia
+"Greet someone by name."
+@command function greet(name::String; times::Int = 1, loud::Bool = false)
+    message = "Hello, $name!"
+    for _ in 1:times
+        println(loud ? uppercase(message) : message)
+    end
+    return nothing
+end
+```
+
+You can still call `greet("Ada"; loud = true)` directly. The macro also defines
+the type `Greet` and a method `greet(cmd::Greet)` that forwards its fields to
+the function. A name like `greet_user` generates `GreetUser`. Reserve that name
+for the generated type.
+
+Use a plain `function ... end` definition with named, explicitly typed
+parameters. Positional arguments are required and cannot have defaults.
+Keywords become options, and keywords typed as `Bool` become flags.
+CLI defaults follow the struct rules, so a flag without a default is false
+and a vector option without a default starts empty. Other keywords without
+defaults are required. Defaults are evaluated when parsing an omitted option
+and must be independent of the other parameters.
+
+Use the struct form when you want help text for individual arguments or
+short aliases. The function form does not support varargs or `where` clauses.
