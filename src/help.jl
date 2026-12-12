@@ -113,6 +113,11 @@ function _write_option_header(io, spec::OptionSpec, theme)
     )
 end
 
+function _write_long_option(io, spec, theme)
+    printstyled(io, spec.long; bold = true)
+    return _write_option_header(io, spec, theme)
+end
+
 _write_option_choices(io, ::FlagSpec) = nothing
 _write_option_choices(io, spec::OptionSpec) = _help_choices(io, spec.type)
 
@@ -121,7 +126,16 @@ function _write_help(io, schema::CommandSchema, program, theme)
     options = [spec for spec in schema.specs if !(spec isa PositionalSpec)]
     printstyled(io, "Usage:"; bold = true)
     print(io, " ", program)
-    isempty(options) || print(io, " [options]")
+    has_optional = false
+    for spec in options
+        if _is_required(spec)
+            print(io, " ")
+            _write_long_option(io, spec, theme)
+        else
+            has_optional = true
+        end
+    end
+    has_optional && print(io, " [options]")
     for spec in positionals
         print(io, " ")
         printstyled(io, "<", spec.field, ">"; color = theme.highlight)
@@ -146,8 +160,7 @@ function _write_help(io, schema::CommandSchema, program, theme)
             printstyled(io, "-", spec.short; bold = true)
             print(io, ", ")
         end
-        printstyled(io, spec.long; bold = true)
-        _write_option_header(io, spec, theme)
+        _write_long_option(io, spec, theme)
         print(io, "  ", spec.description)
         _write_option_choices(io, spec)
         _is_required(spec) && print(io, " (required)")
