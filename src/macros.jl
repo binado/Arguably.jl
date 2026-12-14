@@ -115,19 +115,31 @@ _marker_name(marker::Expr) =
     marker.args[2].value : nothing
 _marker_name(marker) = nothing
 
-# Read the trailing `short='x'` setting of a field declaration.
-function _short_alias(kind, settings)
+# Parse one trailing field setting as `(name, has_value, value)`.
+function _parse_field_setting(setting)
+    setting isa Symbol && return (setting, false, nothing)
+    setting isa Expr && setting.head === :(=) && length(setting.args) == 2 &&
+        setting.args[1] isa Symbol && return (setting.args[1], true, setting.args[2])
+    throw(ArgumentError("malformed field setting: $setting"))
+end
+
+# Read trailing field attributes from a field declaration.
+function _field_attributes(kind, settings)
     short = nothing
     for setting in settings
-        setting isa Expr && setting.head === :(=) && length(setting.args) == 2 &&
-            setting.args[1] === :short || throw(ArgumentError("unknown field setting: $setting"))
-        kind === :positional && throw(ArgumentError("positional arguments cannot have a short alias"))
-        isnothing(short) || throw(ArgumentError("short alias given twice"))
-        short = setting.args[2]
-        short isa Char && isascii(short) && isletter(short) ||
-            throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(short))"))
+        name, has_value, value = _parse_field_setting(setting)
+        if name === :short
+            kind === :positional && throw(ArgumentError("positional arguments cannot have a short alias"))
+            has_value || throw(ArgumentError("short alias requires a value such as short='o'"))
+            isnothing(short) || throw(ArgumentError("short alias given twice"))
+            value isa Char && isascii(value) && isletter(value) ||
+                throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(value))"))
+            short = value
+        else
+            throw(ArgumentError("unknown field setting: $setting"))
+        end
     end
-    return short
+    return (; short)
 end
 
 """
@@ -239,7 +251,8 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
         marker, _, declaration, settings... = item.args
         kind = findfirst(==(_marker_name(marker)), _FIELD_MARKERS)
         isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
-        short = _short_alias(kind, settings)
+        attrs = _field_attributes(kind, settings)
+        short = attrs.short
         has_default = declaration isa Expr && declaration.head === :(=)
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
