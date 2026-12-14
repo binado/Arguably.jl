@@ -37,24 +37,31 @@ another declaration. Both `--format <TAB>` and `--format=<TAB>` complete choices
 and so do `-f <TAB>`, `-f<TAB>` and a bundle such as `-vf <TAB>` when the option
 declares `short='f'`.
 
-To mark a path field, extend `Arguably.completion_hint` for the command and field:
+To mark a path field, pass `hint=:file` or `hint=:directory` directly on
+`@positional` or `@option`:
 
 ```julia
 @enum OutputFormat json csv
 
 @command struct ExportCatalog
-    @positional source::String
-    @option destination::String
+    @positional source::String hint=:file
+    @option destination::String hint=:directory
     @option format::OutputFormat = json
 end
-
-Arguably.completion_hint(::Type{ExportCatalog}, ::Val{:source}) = :file
-Arguably.completion_hint(::Type{ExportCatalog}, ::Val{:destination}) = :directory
 
 Arguably.completion(stdout, ExportCatalog, :bash; program = "export-catalog")
 ```
 
+You can also extend `Arguably.completion_hint` for a command and field, which is
+used when a field omits `hint`:
+
+```julia
+Arguably.completion_hint(::Type{ExportCatalog}, ::Val{:source}) = :file
+```
+
 `:file` uses the shell's file-path completion (including directories for
-navigation), and `:directory` offers only directories. Hints don't validate paths
-during parsing. Nonempty choices take precedence over path hints. When a field
-has no hint or choices, ordinary filename completion is the fallback.
+navigation), `:directory` offers only directories, and `:none` suppresses any
+`Arguably.completion_hint` method on that field. Hints don't validate paths
+during parsing. Nonempty choices take precedence over field `hint`s, which in
+turn take precedence over `Arguably.completion_hint` methods. When a field has
+no hint or choices, ordinary filename completion is the fallback.

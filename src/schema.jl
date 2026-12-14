@@ -1,5 +1,11 @@
 abstract type ArgumentSpec end
 
+function _check_completion_hint(hint)
+    isnothing(hint) || hint in (:none, :file, :directory) ||
+        throw(ArgumentError("invalid completion hint $(repr(hint)); expected :file, :directory, or :none"))
+    return hint
+end
+
 struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     field::Symbol
     type::Type
@@ -8,6 +14,7 @@ struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     parser::P
     validate::V
     value_name::Union{Nothing, String}
+    hint::Union{Nothing, Symbol}
 end
 
 function PositionalSpec(
@@ -18,8 +25,11 @@ function PositionalSpec(
         parser::P = nothing,
         validate::V = nothing,
         value_name::Union{Nothing, String} = nothing,
+        hint = nothing,
     ) where {D <: Union{Nothing, Function}, P, V}
-    return PositionalSpec{D, P, V}(field, type, description, default, parser, validate, value_name)
+    return PositionalSpec{D, P, V}(
+        field, type, description, default, parser, validate, value_name, _check_completion_hint(hint)
+    )
 end
 
 struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
@@ -33,6 +43,7 @@ struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     validate::V
     value_name::Union{Nothing, String}
     hidden::Bool
+    hint::Union{Nothing, Symbol}
 end
 
 struct FlagSpec{D <: Function} <: ArgumentSpec
@@ -60,9 +71,20 @@ function OptionSpec(
         validate::V = nothing,
         value_name::Union{Nothing, String} = nothing,
         hidden::Bool = false,
+        hint = nothing,
     ) where {D <: Union{Nothing, Function}, P, V}
     return OptionSpec{D, P, V}(
-        field, type, long, short, description, default, parser, validate, value_name, hidden
+        field,
+        type,
+        long,
+        short,
+        description,
+        default,
+        parser,
+        validate,
+        value_name,
+        hidden,
+        _check_completion_hint(hint),
     )
 end
 
@@ -99,6 +121,7 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
             isnothing(spec.parser) || throw(ArgumentError("Boolean switches cannot have a custom parser"))
             isnothing(spec.validate) || throw(ArgumentError("Boolean switches cannot have a validation predicate"))
             isnothing(spec.value_name) || throw(ArgumentError("Boolean switches cannot have a value_name"))
+            isnothing(spec.hint) || throw(ArgumentError("Boolean switches cannot have a completion hint"))
             default = something(spec.default, () -> false)
             return FlagSpec(
                 spec.field,
