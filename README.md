@@ -104,8 +104,9 @@ part of the API.
 ### Function commands
 
 You can also put `@command` on a typed function. Its docstring supplies the
-help summary. Positional parameters become required arguments, keywords
-become options, and `Bool` keywords become Boolean switches.
+help summary. Positional parameters are required unless they have a default,
+are nullable, or are a final vector. Keywords become options, and `Bool`
+keywords become Boolean switches.
 
 ```julia
 using Arguably
@@ -139,13 +140,16 @@ When upgrading from Arguably `0.3.0`:
 2. **Pass explicit switch values with `=` or `--no-...`:**
 
    ```sh
-   # Before
+   # Before, with a value-taking @option verbose::Bool
    my-cli --verbose false
 
    # After
    my-cli --verbose=false
    my-cli --no-verbose
    ```
+
+   With the new switch syntax, `--verbose false` enables verbose mode. If a
+   positional argument is available, it can silently receive the word `false`.
 
 3. **Nullable `Union{Nothing, T}` fields default to `nothing`:**
 
@@ -154,6 +158,10 @@ When upgrading from Arguably `0.3.0`:
    # After: optional by default, defaulting to `nothing`
    @positional destination::Union{Nothing, String}
    ```
+
+   If a required positional follows a nullable one, the declaration now
+   fails. Use `T` to keep the first argument required, or move the nullable
+   argument after the required ones.
 
 4. **Add `required` to one-or-more positional vectors:**
 

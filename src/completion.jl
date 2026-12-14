@@ -77,7 +77,7 @@ function _build_completion_model(commands, subcommand_names)
             hint = isnothing(spec.hint) ? completion_hint(command, Val(spec.field)) : spec.hint
             hint in (:none, :file, :directory) ||
                 throw(ArgumentError("invalid completion hint $(repr(hint)) for $command.$(spec.field)"))
-            allowed = choices(spec.type)
+            allowed = _field_choices(spec)
             if !isempty(allowed)
                 push!(metadata_cases, "        $target) values=($(_shell_words(allowed))); mode=choices ;;")
             elseif hint !== :none

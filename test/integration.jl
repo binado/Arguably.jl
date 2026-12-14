@@ -43,6 +43,26 @@ end
 
 @subcommands CopyTool Copy Ping
 
+@enum Mode automatic manual
+parse_mode(text) = text == "a" ? automatic : throw(ArgumentError("expected a"))
+
+@command struct CustomModes
+    @positional mode::Mode parser = parse_mode
+    @option modes::Vector{Mode} parser = parse_mode delimiter = ','
+end
+
+@testset "Custom parsers replace type-level choices" begin
+    cmd = Arguably.parse(CustomModes, ["a", "--modes=a,a"])
+    @test cmd.mode === automatic
+    @test cmd.modes == [automatic, automatic]
+    @test_throws "expected $Mode" Arguably.parse(CustomModes, ["automatic"])
+    @test_throws "expected $Mode" Arguably.parse(CustomModes, ["a", "--modes=manual"])
+    @test !occursin("automatic", Arguably.help(CustomModes))
+    for shell in (:bash, :zsh)
+        @test !occursin("automatic", Arguably.completion(CustomModes, shell))
+    end
+end
+
 @testset "Epic #35 integrated Copy command" begin
     cmd = Arguably.parse(Copy, ["src", "-H", "example.org", "--exclude=a,b", "--exclude", "c", "--verbose=false"])
     @test cmd.source == "src"

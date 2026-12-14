@@ -122,24 +122,21 @@ function OptionSpec(
     )
 end
 
-function FlagSpec(
-        field::Symbol,
-        description::String,
-        default::D,
-        short::Union{Nothing, Char},
-        long::String = _option_name(field);
-        aliases = (),
-        hidden::Bool = false,
-    ) where {D <: Function}
-    return FlagSpec{D}(
-        field,
-        long,
-        _negated_long(long),
-        _normalize_aliases(aliases),
-        short,
-        description,
+function FlagSpec(spec::OptionSpec)
+    isnothing(spec.parser) || throw(ArgumentError("Boolean switches cannot have a custom parser"))
+    isnothing(spec.validate) || throw(ArgumentError("Boolean switches cannot have a validation predicate"))
+    isnothing(spec.value_name) || throw(ArgumentError("Boolean switches cannot have a value_name"))
+    isnothing(spec.hint) || throw(ArgumentError("Boolean switches cannot have a completion hint"))
+    default = something(spec.default, () -> false)
+    return FlagSpec(
+        spec.field,
+        spec.long,
+        _negated_long(spec.long),
+        spec.aliases,
+        spec.short,
+        spec.description,
         default,
-        hidden,
+        spec.hidden,
     )
 end
 
@@ -161,22 +158,7 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
 
     function CommandSchema(type::Type{T}, specs::S) where {T, S <: Tuple{Vararg{ArgumentSpec}}}
         resolved = map(specs) do spec
-            spec isa OptionSpec && spec.type === Bool || return spec
-            isnothing(spec.parser) || throw(ArgumentError("Boolean switches cannot have a custom parser"))
-            isnothing(spec.validate) || throw(ArgumentError("Boolean switches cannot have a validation predicate"))
-            isnothing(spec.value_name) || throw(ArgumentError("Boolean switches cannot have a value_name"))
-            isnothing(spec.hint) || throw(ArgumentError("Boolean switches cannot have a completion hint"))
-            default = something(spec.default, () -> false)
-            return FlagSpec(
-                spec.field,
-                spec.long,
-                _negated_long(spec.long),
-                spec.aliases,
-                spec.short,
-                spec.description,
-                default,
-                spec.hidden,
-            )
+            return spec isa OptionSpec && spec.type === Bool ? FlagSpec(spec) : spec
         end
         repeated = false
         optional = false
@@ -286,7 +268,8 @@ the set is not listed.
 You may extend this for your own type alongside
 [`Arguably.parse_value`](@ref). Return strings that your converter accepts.
 This metadata describes the choices in generated help and diagnostics;
-`parse_value` still controls what is accepted.
+`parse_value` still controls what is accepted. Fields with a custom `parser`
+omit type-level choices from help, completion, and diagnostics.
 """
 choices(::Type) = ()
 choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances(T)) : ()
@@ -296,6 +279,9 @@ choices(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? () : choices(T)
 
 # An `AbstractVector{T}` argument is repeatable and lists the choices of `T`.
 choices(::Type{V}) where {V <: AbstractVector} = choices(eltype(V))
+
+_field_choices(T, parser) = isnothing(parser) ? choices(T) : ()
+_field_choices(spec) = _field_choices(spec.type, spec.parser)
 
 _format_choices(accepted) = join(map(repr, accepted), ", ")
 

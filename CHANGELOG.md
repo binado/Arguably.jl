@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Removed `@flag`. Declare Boolean switches with `@option name::Bool` (including `Bool` type aliases), which defaults to `false` unless a default is given.
   - Before: `@flag verbose::Bool`
   - After: `@option verbose::Bool`
-- **Breaking:** Space-separated explicit `Bool` values (such as `--verbose false`) are no longer accepted on Boolean switches; pass `--verbose=false` or `--no-verbose` instead. (`Union{Nothing, Bool}`, `Vector{Bool}`, and positional `Bool` arguments still take explicit values.)
+- **Breaking:** `--verbose false` now enables the switch and leaves `false` for positional parsing. Pass `--verbose=false` or `--no-verbose` instead. (`Union{Nothing, Bool}`, `Vector{Bool}`, and positional `Bool` arguments still take explicit values.)
   - Before: `my-cli --verbose false`
   - After: `my-cli --verbose=false` or `my-cli --no-verbose`
 - **Breaking:** `Union{Nothing, T}` positionals and options without an explicit default now default to `nothing` instead of being required.
