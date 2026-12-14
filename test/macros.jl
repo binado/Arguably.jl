@@ -4,6 +4,7 @@ using Arguably
 using Test
 
 const DEFAULT_COUNT = 3
+const DEFAULT_HINT = :directory
 
 "Inspect a simulated catalog."
 @command struct Inspect
@@ -76,14 +77,14 @@ end
 end
 
 @command struct SpacedAttributes
-    @positional target::String
-    @option port::Int = 1 + 2 short = 'p'
+    @positional target::String hint = :file
+    @option port::Int = 1 + 2 short = 'p' hint = DEFAULT_HINT
     @option verbose::Bool = true short = 'v'
 end
 
 @command struct ParenthesizedAttributes
-    @positional(target::String)
-    @option(port::Int = 1 + 2, short = 'p')
+    @positional(target::String, hint = :file)
+    @option(port::Int = 1 + 2, short = 'p', hint = DEFAULT_HINT)
     @option(verbose::Bool = true, short = 'v')
 end
 
@@ -215,8 +216,47 @@ end
     spaced_specs = Arguably._schema(SpacedAttributes).specs
     paren_specs = Arguably._schema(ParenthesizedAttributes).specs
     @test length(spaced_specs) == length(paren_specs) == 3
+    @test spaced_specs[1].hint === paren_specs[1].hint === :file
     @test spaced_specs[2].short === paren_specs[2].short === 'p'
+    @test spaced_specs[2].hint === paren_specs[2].hint === :directory
     @test spaced_specs[3].short === paren_specs[3].short === 'v'
+end
+
+@testset "Completion hint declarations" begin
+    function declaration_error(fields)
+        code = "using Arguably; @command struct BadHint\n$fields\nend"
+        return try
+            Core.eval(Module(), Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+    hint_error(value) = ArgumentError("invalid completion hint $value; expected :file, :directory, or :none")
+    for (fields, expected) in (
+            ("@positional a::String hint=:file", nothing),
+            ("@positional a::String hint=:directory", nothing),
+            ("@positional a::String hint=:none", nothing),
+            ("@option a::String hint=:file", nothing),
+            ("@option a::String short='a' hint=:directory", nothing),
+            ("@option(a::String, hint=:none, short='a')", nothing),
+            ("Arguably.@positional a::String hint=:file", nothing),
+            ("Arguably.@option a::String hint=:directory", nothing),
+            ("@option a::Bool hint=:file", ArgumentError("Boolean switches cannot have a completion hint")),
+            ("@option(a::Bool, hint=:none)", ArgumentError("Boolean switches cannot have a completion hint")),
+            ("@option a::Bool hint", ArgumentError("completion hint requires a value such as hint=:file")),
+            ("@positional a::String hint", ArgumentError("completion hint requires a value such as hint=:file")),
+            ("@option a::String hint", ArgumentError("completion hint requires a value such as hint=:file")),
+            ("@positional a::String hint=:file hint=:directory", ArgumentError("completion hint given twice")),
+            ("@option(a::String, hint=:file, hint=:none)", ArgumentError("completion hint given twice")),
+            ("@option a::String hint=nothing hint=:file", ArgumentError("completion hint given twice")),
+            ("@positional a::String hint=:unknown", hint_error(":unknown")),
+            ("@option a::String hint=:unknown", hint_error(":unknown")),
+            ("@positional a::String hint=\"file\"", hint_error("\"file\"")),
+            ("@option a::String hint=123", hint_error("123")),
+        )
+        @test declaration_error(fields) == expected
+    end
 end
 
 @testset "Subcommand declarations" begin
@@ -257,8 +297,10 @@ end
     @test schema.type === Inspect
     @test schema.specs[1] isa Arguably.PositionalSpec
     @test schema.specs[1].type === String
+    @test isnothing(schema.specs[1].hint)
     @test schema.specs[3] isa Arguably.OptionSpec
     @test schema.specs[3].long == "--retries"
+    @test isnothing(schema.specs[3].hint)
     @test schema.specs[4] isa Arguably.FlagSpec
     @test schema.specs[4].negated == "--no-verbose"
 

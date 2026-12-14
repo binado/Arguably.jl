@@ -5,8 +5,10 @@ const _COMPLETION_PROGRAM = r"^[a-zA-Z0-9][a-zA-Z0-9._+-]*\z"
 
 Return the shell completion hint for a command's positional or option field:
 `:none` (the default), `:file` or `:directory`. Extend this method on your command
-type to control path suggestions without changing the parser. Nonempty
-[`Arguably.choices`](@ref) take precedence over a path hint.
+type to control path suggestions without changing the parser, or declare `hint=:file`,
+`hint=:directory` or `hint=:none` directly on the field. A field-level `hint`
+overrides this method, and nonempty [`Arguably.choices`](@ref) take precedence
+over both.
 """
 completion_hint(::Type, ::Val) = :none
 
@@ -69,7 +71,7 @@ function _build_completion_model(commands, subcommand_names)
                 end
                 push!(option_values, target)
             end
-            hint = completion_hint(command, Val(spec.field))
+            hint = isnothing(spec.hint) ? completion_hint(command, Val(spec.field)) : spec.hint
             hint in (:none, :file, :directory) ||
                 throw(ArgumentError("invalid completion hint $(repr(hint)) for $command.$(spec.field)"))
             allowed = choices(spec.type)

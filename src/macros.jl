@@ -60,6 +60,7 @@ _misplaced_marker(marker) =
     @positional name::AbstractVector{T} required
     @positional name::Type parser=f validate=pred
     @positional name::Type value_name="NAME"
+    @positional name::Type = default hint=:file
 
 Mark a positional argument inside an [`@command`](@ref) struct. Positionals are
 read in declaration order and are required unless a default is given, the field
@@ -76,7 +77,9 @@ and rejects `false` as an invalid value. Neither hook runs on defaults, help,
 or completion.
 
 A trailing `value_name="NAME"` overrides the placeholder shown in help output
-without changing parsing, diagnostics, or the struct field name.
+without changing parsing, diagnostics, or the struct field name. A trailing
+`hint=:file`, `hint=:directory` or `hint=:none` sets the shell completion hint
+for the field, overriding [`Arguably.completion_hint`](@ref).
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
@@ -91,6 +94,7 @@ end
     @option name::AbstractVector{T} required
     @option name::Type = default parser=f validate=pred
     @option name::Type = default value_name="NAME" hidden
+    @option name::Type = default hint=:file
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens by default; pass `long="custom-name"` to override the
@@ -139,6 +143,9 @@ A trailing `value_name="NAME"` overrides the value placeholder shown in help
 output, and bare `hidden` omits the option (including its `--no-name` switch
 form) from help and shell completion suggestions while still parsing it
 normally. Hiding a required option does not make it optional.
+
+A trailing `hint=:file`, `hint=:directory` or `hint=:none` sets the shell
+completion hint for the field, overriding [`Arguably.completion_hint`](@ref).
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -171,6 +178,8 @@ function _field_attributes(kind, settings)
     has_validate = false
     value_name = nothing
     hidden = false
+    hint = nothing
+    has_hint = false
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
         if name === :short
@@ -215,11 +224,16 @@ function _field_attributes(kind, settings)
             has_value && throw(ArgumentError("hidden does not take a value; write hidden without ="))
             hidden && throw(ArgumentError("hidden given twice"))
             hidden = true
+        elseif name === :hint
+            has_value || throw(ArgumentError("completion hint requires a value such as hint=:file"))
+            has_hint && throw(ArgumentError("completion hint given twice"))
+            hint = value
+            has_hint = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short, infer_short, long, required, parser, validate, value_name, hidden)
+    return (; short, infer_short, long, required, parser, validate, value_name, hidden, hint)
 end
 
 """
@@ -235,7 +249,7 @@ accept trailing `short` or `short='x'` settings for a one-letter alias,
 `long="name"` to override the long option name, `required` on vector fields
 to require at least one value, and bare `hidden` to omit them from help and
 completion suggestions. Positionals and options also accept trailing
-`parser=f`, `validate=pred`, and `value_name="NAME"` settings.
+`parser=f`, `validate=pred`, `value_name="NAME"`, and `hint=:file` settings.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
@@ -326,6 +340,7 @@ function _struct_command(definition)
         validate = attrs.validate
         value_name = attrs.value_name
         hidden = attrs.hidden
+        hint = attrs.hint
         has_default = declaration isa Expr && declaration.head === :(=)
         attrs.required && has_default &&
             throw(ArgumentError("required cannot be combined with a default value"))
@@ -356,12 +371,12 @@ function _struct_command(definition)
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name))
+            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name, hint = $hint))
         else
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint))
         end
         push!(specs.args, spec_expr)
         description = ""

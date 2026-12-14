@@ -43,6 +43,34 @@ Arguably.completion_hint(::Type{CompleteDirectories}, ::Val{:directories}) = :di
     @option output_format::CompletionFormat long = "fmt" short
 end
 
+const FIELD_DIR_HINT = :directory
+
+@command struct CompleteFieldHints
+    @positional source::String hint = :file
+    @positional suppressed_dir::String hint = :none
+    @positional fallback_dir::String
+    @positional items::Vector{String} hint = :directory
+    @option kind::CompletionFormat = json short = 'k' hint = :directory
+    @option destination::String short = 'd' hint = FIELD_DIR_HINT
+    @option targets::Vector{String} hint = :directory
+end
+Arguably.completion_hint(::Type{CompleteFieldHints}, ::Val{:source}) = :directory
+Arguably.completion_hint(::Type{CompleteFieldHints}, ::Val{:suppressed_dir}) = :directory
+Arguably.completion_hint(::Type{CompleteFieldHints}, ::Val{:fallback_dir}) = :directory
+Arguably.completion_hint(::Type{CompleteFieldHints}, ::Val{:destination}) = :file
+
+@command struct CompleteFieldHintsPlain
+    @positional source::String
+    @positional suppressed_dir::String
+    @positional fallback_dir::String
+    @positional items::Vector{String}
+    @option kind::CompletionFormat = json short = 'k'
+    @option destination::String short = 'd'
+    @option targets::Vector{String}
+end
+
+@subcommands HintGroup CompleteFieldHints CompleteFormats
+
 @command struct InvalidCompletionHint
     @positional path::String
 end
@@ -202,8 +230,50 @@ Arguably.completion_hint(::Type{HiddenValueCompletion}, ::Val{:destination}) = :
                 @test candidates("tool -sj", "-sj", ["-sj"]) == ["inline:-s", "json"]
                 @test candidates("tool -d json path", "path", ["-d", "json", "path"]) == ["paths:-/-file"]
             end
+
+            write(path, Arguably.completion(CompleteFieldHints, shell; program = "tool"))
+            dir_only = shell === :bash ? ["path-directory"] : ["paths:-/-file"]
+            file_or_dir = shell === :bash ? Set(("path-directory", "path-file")) : Set(("paths:-file",))
+            # Choices take precedence over field hint.
+            @test candidates("tool --kind j", "j", ["--kind", "j"]) == ["json"]
+            @test candidates("tool -k n", "n", ["-k", "n"]) == ["ndjson"]
+            # Field hint overrides completion_hint method (including via constant symbol).
+            @test candidates("tool --destination path", "path", ["--destination", "path"]) == dir_only
+            @test candidates("tool -d path", "path", ["-d", "path"]) == dir_only
+            @test Set(candidates("tool path", "path", ["path"])) == file_or_dir
+            # Explicit hint=:none suppresses a completion_hint method returning :directory.
+            @test Set(candidates("tool src path", "path", ["src", "path"])) == file_or_dir
+            # Omitted hint falls back to completion_hint method.
+            @test candidates("tool src sup path", "path", ["src", "sup", "path"]) == dir_only
+            # Vector positional and vector option with hint.
+            @test candidates("tool src sup dir path", "path", ["src", "sup", "dir", "path"]) == dir_only
+            @test candidates("tool src sup dir one path", "path", ["src", "sup", "dir", "one", "path"]) == dir_only
+            @test candidates("tool --targets path", "path", ["--targets", "path"]) == dir_only
+            @test candidates("tool --targets one --targets path", "path", ["--targets", "one", "--targets", "path"]) == dir_only
+
+            # Subcommand group with field hints.
+            write(path, Arguably.completion(HintGroup, shell; program = "tool"))
+            @test candidates("tool complete-field-hints --destination path", "path", ["complete-field-hints", "--destination", "path"]) == dir_only
+            @test candidates("tool complete-field-hints src sup path", "path", ["complete-field-hints", "src", "sup", "path"]) == dir_only
+            @test candidates("tool complete-field-hints --kind j", "j", ["complete-field-hints", "--kind", "j"]) == ["json"]
+            @test candidates("tool complete-formats out j", "j", ["complete-formats", "out", "j"]) == ["json"]
         end
     end
+
+    # Parsing and help are unchanged by field completion hints.
+    parsed = Arguably.parse(
+        CompleteFieldHints,
+        ["src.txt", "sup", "fb", "a", "b", "--kind=csv", "-d", "out", "--targets", "t1", "--targets", "t2"],
+    )
+    @test parsed.source == "src.txt"
+    @test parsed.suppressed_dir == "sup"
+    @test parsed.fallback_dir == "fb"
+    @test parsed.items == ["a", "b"]
+    @test parsed.kind == csv
+    @test parsed.destination == "out"
+    @test parsed.targets == ["t1", "t2"]
+    @test sprint(io -> Arguably.help(io, CompleteFieldHints; program = "tool")) ==
+        sprint(io -> Arguably.help(io, CompleteFieldHintsPlain; program = "tool"))
 end
 
 end
