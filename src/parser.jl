@@ -10,7 +10,7 @@ function _convert_argument(T, text, label, parser = nothing)
         # A `MethodError` is not caught: it signals a missing converter or a bug in
         # a `parse_value` or `parser` method, which should not be reported as bad user input.
         err isa Union{ArgumentError, DomainError, InexactError, OverflowError} || rethrow()
-        accepted = isnothing(parser) ? choices(T) : ()
+        accepted = _field_choices(T, parser)
         expected = isempty(accepted) ? string(_value_type(T)) : "one of: " * _format_choices(accepted)
         throw(CLIError("invalid value $(repr(text)) for $label (expected $expected)"))
     end

@@ -89,10 +89,10 @@ parameters. Positional parameters may have defaults or use `Union{Nothing, T}`,
 and optional positionals must follow required ones. Keywords become options, and exact
 `Bool` keywords become Boolean switches, matching `@option name::Bool`. CLI
 defaults follow the struct rules, so a Boolean switch without a default is
-`false`, a vector option without a default starts empty, and a `Union{Nothing, T}`
-parameter without a default defaults to `nothing`. Other parameters without defaults are required. Defaults are
-evaluated when parsing an omitted argument and must be independent of the other
-parameters.
+`false`. Without an explicit default, vector options and a final vector
+positional start empty, and a `Union{Nothing, T}` parameter defaults to
+`nothing`. Other parameters without defaults are required. Defaults are evaluated
+when parsing an omitted argument and must be independent of the other parameters.
 
 Use the struct form when you want help text for individual arguments or
 short aliases. The function form does not support varargs or `where` clauses.

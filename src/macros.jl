@@ -112,8 +112,8 @@ and cleared with `--no-name`, defaulting to `false` unless specified. The
 positive spelling also accepts an attached Boolean value (`--name=true`,
 `--name=false`, `--name=1`, `--name=0`), while `--name` never consumes the
 following argument and `--no-name` does not take a value. Passing a
-space-separated Boolean value (`--name false`) is not accepted on switches;
-use `--name=false` or `--no-name` instead. Giving opposite values is reported
+space-separated Boolean value (`--name false`) enables the switch and leaves
+`false` for positional parsing. Use `--name=false` or `--no-name` instead. Giving opposite values is reported
 as a conflict, and repeating the same effective value is reported as given
 twice.
 
@@ -185,23 +185,24 @@ function _field_attributes(kind, settings)
     infer_short = false
     long = nothing
     aliases = ()
-    has_aliases = false
     required = false
     parser = nothing
-    has_parser = false
     validate = nothing
-    has_validate = false
     value_name = nothing
     hidden = false
     hint = nothing
-    has_hint = false
     delimiter = nothing
-    has_delimiter = false
+    seen = Set{Symbol}()
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
+        if name in seen
+            label = name === :short ? "short alias" :
+                name === :long ? "long option name" :
+                name === :hint ? "completion hint" : string(name)
+            throw(ArgumentError("$label given twice"))
+        end
         if name === :short
             kind === :positional && throw(ArgumentError("positional arguments cannot have a short alias"))
-            (isnothing(short) && !infer_short) || throw(ArgumentError("short alias given twice"))
             if has_value
                 value isa Char && isascii(value) && isletter(value) ||
                     throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(value))"))
@@ -212,55 +213,42 @@ function _field_attributes(kind, settings)
         elseif name === :long
             kind === :positional && throw(ArgumentError("positional arguments cannot have a long name"))
             has_value || throw(ArgumentError("long option name requires a value such as long=\"name\""))
-            isnothing(long) || throw(ArgumentError("long option name given twice"))
             value isa String ||
                 throw(ArgumentError("long option name must be a string such as long=\"name\", got $(repr(value))"))
             long = value
         elseif name === :aliases
             kind === :positional && throw(ArgumentError("positional arguments cannot have aliases"))
             has_value || throw(ArgumentError("aliases requires a value such as aliases=(\"name\",)"))
-            has_aliases && throw(ArgumentError("aliases given twice"))
             aliases = value
-            has_aliases = true
         elseif name === :required
             has_value && throw(ArgumentError("required does not take a value"))
-            required && throw(ArgumentError("required given twice"))
             required = true
         elseif name === :parser
             has_value || throw(ArgumentError("parser requires a value such as parser=f"))
-            has_parser && throw(ArgumentError("parser given twice"))
             parser = value
-            has_parser = true
         elseif name === :validate
             has_value || throw(ArgumentError("validate requires a value such as validate=f"))
-            has_validate && throw(ArgumentError("validate given twice"))
             validate = value
-            has_validate = true
         elseif name === :value_name
             has_value || throw(ArgumentError("value_name requires a string such as value_name=\"FILE\""))
-            isnothing(value_name) || throw(ArgumentError("value_name given twice"))
             value isa String && !isempty(strip(value)) && !occursin(r"[\r\n]", value) ||
                 throw(ArgumentError("value_name must be a non-empty single-line string, got $(repr(value))"))
             value_name = value
         elseif name === :hidden
             kind === :positional && throw(ArgumentError("positional arguments cannot be hidden"))
             has_value && throw(ArgumentError("hidden does not take a value; write hidden without ="))
-            hidden && throw(ArgumentError("hidden given twice"))
             hidden = true
         elseif name === :hint
             has_value || throw(ArgumentError("completion hint requires a value such as hint=:file"))
-            has_hint && throw(ArgumentError("completion hint given twice"))
             hint = value
-            has_hint = true
         elseif name === :delimiter
             kind === :positional && throw(ArgumentError("positional arguments cannot have a delimiter"))
             has_value || throw(ArgumentError("delimiter requires a character such as delimiter=','"))
-            has_delimiter && throw(ArgumentError("delimiter given twice"))
             delimiter = value
-            has_delimiter = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
+        push!(seen, name)
     end
     return (; short, infer_short, long, aliases, required, parser, validate, value_name, hidden, hint, delimiter)
 end
@@ -400,15 +388,12 @@ function _struct_command(definition)
         field_idx += 1
         push!(fields.args, field)
         type_expr = :(fieldtype($name, $field_idx))
+        default = has_default ?
+            :(() -> $(declaration.args[2])) :
+            :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
         spec_expr = if kind === :positional
-            default = has_default ?
-                :(() -> $(declaration.args[2])) :
-                :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
             :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name, hint = $hint))
         else
-            default = has_default ?
-                :(() -> $(declaration.args[2])) :
-                :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
             :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter))
         end
         push!(specs.args, spec_expr)

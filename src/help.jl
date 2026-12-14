@@ -75,8 +75,8 @@ function _help_option(io)
     return println(io, "  Show this help.")
 end
 
-function _help_choices(io, T)
-    accepted = choices(T)
+function _help_choices(io, spec)
+    accepted = _field_choices(spec)
     isempty(accepted) || print(io, " [possible values: ", _format_choices(accepted), "]")
     return nothing
 end
@@ -120,7 +120,7 @@ function _write_long_option(io, spec, theme)
 end
 
 _write_option_choices(io, ::FlagSpec) = nothing
-_write_option_choices(io, spec::OptionSpec) = _help_choices(io, spec.type)
+_write_option_choices(io, spec::OptionSpec) = _help_choices(io, spec)
 
 _positional_placeholder(spec::PositionalSpec) = something(spec.value_name, spec.field)
 
@@ -156,7 +156,7 @@ function _write_help(io, schema::CommandSchema, program, theme)
             print(io, "  ")
             printstyled(io, _positional_placeholder(spec); color = theme.highlight)
             print(io, "  ", spec.description)
-            _help_choices(io, spec.type)
+            _help_choices(io, spec)
             _is_required(spec) || print(io, " (optional)")
             println(io)
         end

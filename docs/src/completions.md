@@ -33,7 +33,8 @@ schema changes.
 
 Static completion uses the same `Arguably.choices(T)` metadata as help and
 diagnostics. An `@enum` used as an option or positional gets suggestions without
-another declaration. Both `--format <TAB>` and `--format=<TAB>` complete choices,
+another declaration. A custom `parser` suppresses type-level choices for that
+field, so any applicable path hint takes effect. Both `--format <TAB>` and `--format=<TAB>` complete choices,
 and so do `-f <TAB>`, `-f<TAB>` and a bundle such as `-vf <TAB>` when the option
 declares `short='f'`.
 

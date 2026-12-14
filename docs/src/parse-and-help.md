@@ -296,6 +296,10 @@ field-specific `Arguably.CLIError` when it returns `false`. Both hooks run only
 when an argument is supplied; defaults, omitted `Union{Nothing, T}` fields,
 `Arguably.help`, and `Arguably.completion` never call them.
 
+A custom parser can accept different spellings from the type's converter.
+For that field, help, shell completion, and diagnostics omit type-level
+choices. A field with only `validate` keeps its type's choices.
+
 ## Customize help placeholders and hide options
 
 Add `value_name="NAME"` after a `@positional` or `@option` declaration to
@@ -363,13 +367,16 @@ When upgrading from Arguably `0.3.0`:
 2. **Pass explicit switch values with `=` or `--no-...`:**
 
    ```sh
-   # Before
+   # Before, with a value-taking @option verbose::Bool
    my-cli --verbose false
 
    # After
    my-cli --verbose=false
    my-cli --no-verbose
    ```
+
+   With the new switch syntax, `--verbose false` enables verbose mode. If a
+   positional argument is available, it can silently receive the word `false`.
 
 3. **Nullable `Union{Nothing, T}` fields default to `nothing`:**
 
@@ -378,6 +385,10 @@ When upgrading from Arguably `0.3.0`:
    # After: optional by default, defaulting to `nothing`
    @positional destination::Union{Nothing, String}
    ```
+
+   If a required positional follows a nullable one, the declaration now
+   fails. Use `T` to keep the first argument required, or move the nullable
+   argument after the required ones.
 
 4. **Add `required` to one-or-more positional vectors:**
 
