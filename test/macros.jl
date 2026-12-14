@@ -100,7 +100,12 @@ end
     letter_error(value) = ArgumentError("short alias must be an ASCII letter such as short='o', got $value")
     for (fields, expected) in (
             ("@option help_me::Bool short='h'", ArgumentError("duplicate or reserved option -h")),
+            ("@option help_me::Bool short", ArgumentError("duplicate or reserved option -h")),
+            ("@option host::String short", ArgumentError("duplicate or reserved option -h")),
+            ("@option host::String short='H'", nothing),
+            ("@option _x::Int short", letter_error("'_'")),
             ("@option a::Int short='o'\n@option b::Bool short='o'", ArgumentError("duplicate or reserved option -o")),
+            ("@option a::Int short\n@option b::Bool short='a'", ArgumentError("duplicate or reserved option -a")),
             ("@option a::Int short='A'\n@option b::Bool short='a'", nothing),
             ("@option a::Int short='1'", letter_error("'1'")),
             ("@option a::Int short=\"a\"", letter_error("\"a\"")),
@@ -109,12 +114,32 @@ end
             ("@positional a::Int short='a'", ArgumentError("positional arguments cannot have a short alias")),
             ("@positional(a::Int, short='a')", ArgumentError("positional arguments cannot have a short alias")),
             ("@positional a::Int short", ArgumentError("positional arguments cannot have a short alias")),
+            ("@positional a::Int long=\"a\"", ArgumentError("positional arguments cannot have a long name")),
+            ("@positional a::Int long", ArgumentError("positional arguments cannot have a long name")),
             ("@option a::Int short='a' short='b'", ArgumentError("short alias given twice")),
             ("@option(a::Int, short='a', short='b')", ArgumentError("short alias given twice")),
             ("@option a::Bool short='a' short='b'", ArgumentError("short alias given twice")),
-            ("@option a::Int short", ArgumentError("short alias requires a value such as short='o'")),
-            ("@option a::Bool short", ArgumentError("short alias requires a value such as short='o'")),
-            ("@option a::Int long='a'", ArgumentError("unknown field setting: long = 'a'")),
+            ("@option a::Int short short='a'", ArgumentError("short alias given twice")),
+            ("@option a::Int short='a' short", ArgumentError("short alias given twice")),
+            ("@option a::Bool short short", ArgumentError("short alias given twice")),
+            ("@option a::Int short", nothing),
+            ("@option a::Bool short", nothing),
+            ("@option identity_file::String long=\"identity\"", nothing),
+            ("@option dry_run::Bool long=\"custom\" short", nothing),
+            ("@option a::Int long", ArgumentError("long option name requires a value such as long=\"name\"")),
+            ("@option a::Bool long", ArgumentError("long option name requires a value such as long=\"name\"")),
+            ("@option a::Int long=\"a\" long=\"b\"", ArgumentError("long option name given twice")),
+            ("@option a::Bool long=\"a\" long=\"b\"", ArgumentError("long option name given twice")),
+            ("@option a::Int long='a'", ArgumentError("long option name must be a string such as long=\"name\", got 'a'")),
+            ("@option a::Int long=123", ArgumentError("long option name must be a string such as long=\"name\", got 123")),
+            ("@option a::Int long=\"\"", ArgumentError("invalid option name: \"\"")),
+            ("@option a::Int long=\"--foo\"", ArgumentError("invalid option name: \"--foo\"")),
+            ("@option a::Int long=\"foo_bar\"", ArgumentError("invalid option name: \"foo_bar\"")),
+            ("@option a::Int long=\"foo\\nbar\"", ArgumentError("invalid option name: \"foo\\nbar\"")),
+            ("@option a::Int long=\"help\"", ArgumentError("duplicate or reserved option --help")),
+            ("@option a::Bool long=\"help\"", ArgumentError("duplicate or reserved option --help")),
+            ("@option a::Int long=\"b\"\n@option b::Int", ArgumentError("duplicate or reserved option --b")),
+            ("@option a::Bool\n@option b::Int long=\"no-a\"", ArgumentError("duplicate or reserved option --no-a")),
             ("@option a::Int hidden", ArgumentError("unknown field setting: hidden")),
             ("@option a::Bool hidden", ArgumentError("unknown field setting: hidden")),
             ("@positional a::Int hidden", ArgumentError("unknown field setting: hidden")),
@@ -261,6 +286,28 @@ end
         e isa LoadError ? e.error : e
     end
     @test help_err == ArgumentError("duplicate or reserved option --help")
+end
+
+@command struct InferredAndRenamed
+    @option identity_file::String long = "identity" short
+    @option file_path::String = "a" short long = "output"
+    @option dry_run::Bool long = "custom" short
+end
+
+@testset "Short and long name inference and overrides" begin
+    specs = Arguably._schema(InferredAndRenamed).specs
+    @test specs[1].field === :identity_file
+    @test specs[1].long == "--identity"
+    @test specs[1].short === 'i'
+
+    @test specs[2].field === :file_path
+    @test specs[2].long == "--output"
+    @test specs[2].short === 'f'
+
+    @test specs[3].field === :dry_run
+    @test specs[3].long == "--custom"
+    @test specs[3].negated == "--no-custom"
+    @test specs[3].short === 'd'
 end
 
 end

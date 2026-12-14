@@ -20,6 +20,12 @@ end
     @option port::Int = 8080
 end
 
+@command struct CompletionRenamedOptions
+    @option identity_file::String long = "identity" short
+    @option port_num::Int = 22 short
+    @option dry_run::Bool long = "custom" short
+end
+
 @subcommands AliasedTool Inspect "export" => Required HTTPServer
 
 @command struct ShortFlag
@@ -151,6 +157,15 @@ end
                 cmd = `$executable -c $driver completion-test $path --verbose = false ""`
                 @test read(addenv(cmd, "COMP_LINE_TEST" => "tool --verbose=false "), String) == "json\ncsv\n"
             end
+        end
+        # Renamed long options, renamed flag negatives, and inferred short aliases.
+        mktemp() do path, io
+            Arguably.completion(io, CompletionRenamedOptions, shell; program = "tool")
+            flush(io)
+            @test split(read(`$executable -c $driver completion-test $path -`, String), '\n'; keepempty = false) ==
+                ["-h", "--help", "-i", "--identity", "-p", "--port-num", "-d", "--custom", "--no-custom"]
+            @test read(`$executable -c $driver completion-test $path --no-`, String) == "--no-custom\n"
+            @test read(`$executable -c $driver completion-test $path --identity-`, String) == ""
         end
     end
 end

@@ -84,10 +84,13 @@ cannot be overridden by passing the opposite spelling.
 The exception is an option declared as a `Vector`, which collects every
 occurrence; see [Repeat an option](@ref).
 
-## Add short aliases
+## Add short aliases and custom long names
 
-Add `short='x'` after an option or flag declaration to accept a one-letter
-alias. Continue in the same REPL:
+Add `short` or `short='x'` after an option or flag declaration to accept a
+one-letter alias. Bare `short` uses the first letter of the Julia field name,
+while `short='x'` chooses a specific letter. Add `long="name"` to override the
+default kebab-case `--field-name` spelling (and `--no-name` for flags) while
+keeping the Julia field name unchanged. Continue in the same REPL:
 
 ```@example parse
 "Fetch a resource."
@@ -96,7 +99,7 @@ alias. Continue in the same REPL:
     @positional source::String
 
     "Write output to a file."
-    @option output::String = "-" short = 'o'
+    @option output::String = "-" short
 
     "Print progress."
     @option verbose::Bool short = 'v'

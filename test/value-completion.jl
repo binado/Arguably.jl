@@ -33,6 +33,10 @@ end
 end
 Arguably.completion_hint(::Type{CompleteDirectories}, ::Val{:directories}) = :directory
 
+@command struct CompleteRenamed
+    @option output_format::CompletionFormat long = "fmt" short
+end
+
 @command struct InvalidCompletionHint
     @positional path::String
 end
@@ -149,6 +153,14 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
             write(path, Arguably.completion(CompleteDirectories, shell; program = "tool"))
             expected = shell === :bash ? ["path-directory"] : ["paths:-/-file"]
             @test candidates("tool . path", "path", [".", "path"]) == expected
+            write(path, Arguably.completion(CompleteRenamed, shell; program = "tool"))
+            @test candidates("tool --fmt j", "j", ["--fmt", "j"]) == ["json"]
+            @test candidates("tool -o n", "n", ["-o", "n"]) == ["ndjson"]
+            if shell === :bash
+                @test candidates("tool --fmt=j", "j", ["--fmt", "=", "j"]) == ["json"]
+            else
+                @test candidates("tool --fmt=j", "j", ["--fmt=j"]) == ["inline:--fmt=", "json"]
+            end
         end
     end
 end
