@@ -129,16 +129,13 @@ function _write_help(io, schema::CommandSchema, program, theme)
     options = [spec for spec in schema.specs if !(spec isa PositionalSpec) && !spec.hidden]
     printstyled(io, "Usage:"; bold = true)
     print(io, " ", program)
-    has_optional = false
+    any(spec -> !_is_required(spec), options) && print(io, " [options]")
     for spec in options
         if _is_required(spec)
             print(io, " ")
             _write_long_option(io, spec, theme)
-        else
-            has_optional = true
         end
     end
-    has_optional && print(io, " [options]")
     for spec in positionals
         print(io, " ")
         open, close = _is_required(spec) ? ("<", ">") : ("[", "]")

@@ -91,7 +91,7 @@ end
     @test !occursin("No documentation found", required_help)
     @test startswith(required_help, "Usage: required --output-file <String>\n")
     publish_help = Arguably.help(Publish)
-    @test startswith(publish_help, "Usage: publish --destination <String> [options] <file>\n")
+    @test startswith(publish_help, "Usage: publish [options] --destination <String> <file>\n")
     @test occursin("  -d, --destination <String>  Where to publish. (required)", publish_help)
 
     fetch_help = Arguably.help(Fetch)
@@ -210,7 +210,7 @@ end
 
 @testset "Help with inferred short aliases and long name overrides" begin
     text = Arguably.help(HelpRenamedOptions; program = "tool")
-    @test occursin("Usage: tool --identity <String> [options]", text)
+    @test occursin("Usage: tool [options] --identity <String>", text)
     @test occursin("-i, --identity <String>", text)
     @test occursin("-p, --port-num <Int64>", text)
     @test occursin("-d, --custom", text)
@@ -281,7 +281,7 @@ end
 @testset "Custom placeholders and hidden options" begin
     text = Arguably.help(CustomHelp)
     @test text == """
-        Usage: custom-help --output <DEST> [options] <SRC> <FILE>...
+        Usage: custom-help [options] --output <DEST> <SRC> <FILE>...
 
         Arguments:
           SRC  Input file.
@@ -328,7 +328,7 @@ end
 
 @testset "Help keeps option names canonical with aliases" begin
     text = Arguably.help(HelpLongAliases; program = "tool")
-    @test occursin("Usage: tool --output-file <String> [options]", text)
+    @test occursin("Usage: tool [options] --output-file <String>", text)
     @test occursin("-o, --output-file <String>", text)
     @test occursin("--dry-run / --no-dry-run", text)
     @test !occursin("--target", text)

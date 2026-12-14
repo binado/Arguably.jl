@@ -362,7 +362,7 @@ end
     req_opt = Arguably.parse(RequiredVectorOption, ["-ta", "--tags=b"])
     @test req_opt.tags == ["a", "b"] && req_opt.count == 1
     req_opt_help = Arguably.help(RequiredVectorOption)
-    @test startswith(req_opt_help, "Usage: required-vector-option --tags <String>... [options]\n")
+    @test startswith(req_opt_help, "Usage: required-vector-option [options] --tags <String>...\n")
     @test occursin("  -t, --tags <String>...   (required)\n", req_opt_help)
     for (argv, message) in (
             (["--ports", "80", "--ports", "x"], "invalid value \"x\" for --ports (expected Int64)"),

@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Final `AbstractVector{T}` positionals without an explicit default now default to an empty vector (zero-or-more) instead of requiring at least one value. Add bare `required` to keep one-or-more semantics.
   - Before: `@positional files::Vector{String}` required at least one file.
   - After: `@positional files::Vector{String} required`
+- Help usage lines now place `[options]` before required options, matching clap's convention.
 
 ## [0.3.0] - 2026-12-13
 
