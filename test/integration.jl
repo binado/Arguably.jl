@@ -98,7 +98,7 @@ end
     @test occursin("--port", bad_port.message)
 
     help_text = Arguably.help(Copy)
-    @test occursin("Usage: copy --host <String> [options] <source> [destination]", help_text)
+    @test occursin("Usage: copy [options] --host <String> <source> [destination]", help_text)
     @test occursin("--identity <FILE>", help_text)
     @test !occursin("--key", help_text)
     @test occursin("destination   (optional)", help_text)
