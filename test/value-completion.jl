@@ -28,6 +28,12 @@ Arguably.completion_hint(::Type{CompleteExport}, ::Val{:kind}) = :file # choices
     @option verbose::Bool
 end
 
+@command struct CompleteRequiredFormats
+    @positional output::String
+    @positional formats::Vector{CompletionFormat} required
+    @option verbose::Bool
+end
+
 @command struct CompleteDirectories
     @positional directories::Vector{String}
 end
@@ -148,6 +154,9 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
                 @test candidates("tool json path", "path", ["json", "path"]) == ["paths:-file"]
             end
             write(path, Arguably.completion(CompleteFormats, shell; program = "tool"))
+            @test candidates("tool out json --verbose n", "n", ["out", "json", "--verbose", "n"]) == ["ndjson"]
+            @test candidates("tool out -- json csv j", "j", ["out", "--", "json", "csv", "j"]) == ["json"]
+            write(path, Arguably.completion(CompleteRequiredFormats, shell; program = "tool"))
             @test candidates("tool out json --verbose n", "n", ["out", "json", "--verbose", "n"]) == ["ndjson"]
             @test candidates("tool out -- json csv j", "j", ["out", "--", "json", "csv", "j"]) == ["json"]
             write(path, Arguably.completion(CompleteDirectories, shell; program = "tool"))

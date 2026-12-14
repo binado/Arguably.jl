@@ -71,6 +71,10 @@ end
     return (source, limit, destination, count, tag, extra)
 end
 
+@command function nullable_then_vector(a::MaybeInt, bs::Vector{String})
+    return (a, bs)
+end
+
 @testset "Resolved Boolean keywords" begin
     @test switches(Arguably.parse(Switches, String[])) == (false, true)
     @test switches(Arguably.parse(Switches, ["--verbose", "--no-color"])) == (true, false)
@@ -97,9 +101,8 @@ end
     @test_throws ArgumentError @eval @command function bad_nullable_order(a::MaybeInt, b::String)
         return (a, b)
     end
-    @test_throws ArgumentError @eval @command function bad_nullable_vector(a::MaybeInt, bs::Vector{String})
-        return (a, bs)
-    end
+    @test nullable_then_vector(Arguably.parse(NullableThenVector, String[])) == (nothing, String[])
+    @test nullable_then_vector(Arguably.parse(NullableThenVector, ["5", "x", "y"])) == (5, ["x", "y"])
 end
 
 @testset "Unsupported function signatures" begin

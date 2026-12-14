@@ -68,6 +68,17 @@ end
     @positional destination::String = throwing_default()
     "Optional limit."
     @positional limit::Union{Nothing, Int}
+    "Extra paths."
+    @positional extras::Vector{String}
+end
+
+@command struct CopyRequiredCollection
+    "Destination directory."
+    @positional destination::String
+    "Source files."
+    @positional sources::Vector{String} required
+    "Labels to attach."
+    @option tags::Vector{String} required short = 't'
 end
 
 @testset "Help formatting" begin
@@ -104,10 +115,18 @@ end
     help_default_calls[] = 0
     copy_help = Arguably.help(CopyOptional)
     @test help_default_calls[] == 0
-    @test startswith(copy_help, "Usage: copy-optional <source> [destination] [limit]\n")
+    @test startswith(copy_help, "Usage: copy-optional <source> [destination] [limit] [extras]...\n")
     @test occursin("  source  Source file.\n", copy_help)
     @test occursin("  destination  Destination path. (optional)\n", copy_help)
     @test occursin("  limit  Optional limit. (optional)\n", copy_help)
+    @test occursin("  extras  Extra paths. (optional)\n", copy_help)
+
+    req_coll_help = Arguably.help(CopyRequiredCollection)
+    @test startswith(req_coll_help, "Usage: copy-required-collection --tags <String>... <destination> <sources>...\n")
+    @test occursin("  destination  Destination directory.\n", req_coll_help)
+    @test occursin("  sources  Source files.\n", req_coll_help)
+    @test !occursin("(optional)", req_coll_help)
+    @test occursin("  -t, --tags <String>...  Labels to attach. (required)\n", req_coll_help)
 end
 
 @testset "Terminal styling" begin

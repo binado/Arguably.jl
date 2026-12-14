@@ -126,18 +126,23 @@ function _kebab_case(name::Symbol)
     return lowercase(s)
 end
 
-# A repeatable option defaults to an empty vector, and a nullable scalar
-# `Union{Nothing, T}` (excluding `Any` and `Nothing`) defaults to `nothing`.
-# The field type is only known once the declaration is evaluated, so this is
-# called from the generated `CommandSchema`.
+# A vector field defaults to an empty vector unless marked `required`, and a
+# nullable scalar `Union{Nothing, T}` (excluding `Any` and `Nothing`) defaults
+# to `nothing`. The field type is only known once the declaration is evaluated,
+# so this is called from the generated `CommandSchema`.
 _implicit_default(::Type) = nothing
 _implicit_default(::Type{Nothing}) = nothing
 _implicit_default(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? nothing : () -> nothing
 _implicit_default(::Type{V}) where {V <: AbstractVector} = () -> eltype(V)[]
 
-_implicit_positional_default(::Type) = nothing
-_implicit_positional_default(::Type{Nothing}) = nothing
-_implicit_positional_default(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? nothing : () -> nothing
+function _resolve_default(::Type{T}, required::Bool) where {T}
+    if required
+        T <: AbstractVector ||
+            throw(ArgumentError("required is only supported on vector fields, got $T"))
+        return nothing
+    end
+    return _implicit_default(T)
+end
 
 """
     Arguably.CLIError(message, program=nothing)

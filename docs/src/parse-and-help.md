@@ -41,16 +41,21 @@ Parsing returns the command without printing or running it. It throws
 to choose how to report them. A help request carries the generated text in
 `err.text`.
 
-## Collect one or more positional values
+## Collect zero or more positional values
 
 Use a vector for the last positional argument. Each value is converted with
-`Arguably.parse_value` for the element type. Options and flags can appear
-between values. After `--`, every remaining token is a positional value.
+`Arguably.parse_value` for the element type. Without an explicit default, a
+vector positional defaults to an empty vector (`eltype(V)[]`), and help shows
+`<destination> [sources]...` with `(optional)` in `Arguments:`. Options and
+flags can appear between values. After `--`, every remaining token is a
+positional value.
+
+Add `required` after the field declaration to require at least one value:
 
 ```@example parse
 @command struct CopyFiles
     @positional destination::String
-    @positional sources::Vector{String}
+    @positional sources::Vector{String} required
     @option verbose::Bool
 end
 
@@ -58,9 +63,11 @@ cmd = Arguably.parse(CopyFiles, ["out", "a", "--verbose", "b", "--", "-c"])
 cmd.sources
 ```
 
-Help shows `<destination> <sources>...`. Omitting all sources raises
-`Arguably.CLIError`. Shell completions offer the same choices or path hints for
-each source.
+With `required`, help shows `<destination> <sources>...` and omitting all
+sources raises `Arguably.CLIError`. (If upgrading from earlier versions where
+vector positionals were required by default, add `required` to keep one-or-more
+semantics.) Shell completions offer the same choices or path hints for each
+source.
 
 ## Give each option once
 
@@ -179,8 +186,10 @@ println(Arguably.parse(Head, ["--lines", "5"]).lines)
 Declare an option as `Vector{T}` to accept it more than once. Each occurrence
 parses one value as `T` and appends it. Without an explicit default, the option
 defaults to an empty vector; values given on the command line replace the
-default. Help marks the option with `...`, and an enum element type lists its
-choices. Continue in the same REPL:
+default. Add `required` (`@option labels::Vector{String} required`) to require at
+least one occurrence, which lists `--labels <String>...` in the usage line and
+marks the option `(required)`. Help marks the option with `...`, and an enum
+element type lists its choices. Continue in the same REPL:
 
 ```@example parse
 @command struct Tag
