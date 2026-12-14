@@ -55,6 +55,21 @@ end
 complete_handler(cmd::Inspect) = (:inspect, cmd.catalog)
 complete_handler(cmd::ExportCatalog) = (:export, cmd.output_file)
 
+const help_default_calls = Ref(0)
+function throwing_default()
+    help_default_calls[] += 1
+    error("default should not be evaluated during help")
+end
+
+@command struct CopyOptional
+    "Source file."
+    @positional source::String
+    "Destination path."
+    @positional destination::String = throwing_default()
+    "Optional limit."
+    @positional limit::Union{Nothing, Int}
+end
+
 @testset "Help formatting" begin
     help = Arguably.help(Inspect; program = "tool inspect")
     @test occursin("Usage: tool inspect [options] <catalog> <scale>", help)
@@ -85,6 +100,14 @@ complete_handler(cmd::ExportCatalog) = (:export, cmd.output_file)
 
     reversed_help = Arguably.help(ReversedTool)
     @test findfirst("  export-catalog  ", reversed_help) < findfirst("  inspect  ", reversed_help)
+
+    help_default_calls[] = 0
+    copy_help = Arguably.help(CopyOptional)
+    @test help_default_calls[] == 0
+    @test startswith(copy_help, "Usage: copy-optional <source> [destination] [limit]\n")
+    @test occursin("  source  Source file.\n", copy_help)
+    @test occursin("  destination  Destination path. (optional)\n", copy_help)
+    @test occursin("  limit  Optional limit. (optional)\n", copy_help)
 end
 
 @testset "Terminal styling" begin

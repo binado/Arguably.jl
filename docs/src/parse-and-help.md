@@ -144,16 +144,20 @@ This also works for positionals. For programmatic access to the names, use
 [`Arguably.choices`](@ref). For a standalone CLI, see
 [`examples/export-catalog.jl`](https://github.com/binado/Arguably.jl/blob/main/examples/export-catalog.jl).
 
-## Make an option optional
+## Make an argument optional
 
-Declare an option as `Union{Nothing, T}` with a `nothing` default when the
-command must tell an absent option apart from any value. The value is parsed as
-`T`, and help shows `T` as the placeholder. Continue in the same REPL:
+Declare an option or positional as `Union{Nothing, T}` when the command must
+tell an absent argument apart from any value. Without an explicit default, a
+`Union{Nothing, T}` field defaults to `nothing`. The value is parsed as `T`, and
+help shows `T` as the placeholder for options. Positional arguments can also take
+an explicit `= default`, and optional positionals must follow all required
+positionals (rendered as `[name]` and marked `(optional)` in help). Continue in
+the same REPL:
 
 ```@example parse
 @command struct Head
     "Maximum number of lines."
-    @option lines::Union{Nothing, Int} = nothing
+    @option lines::Union{Nothing, Int}
 end
 
 println(Arguably.parse(Head, String[]).lines)

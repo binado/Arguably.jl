@@ -85,12 +85,14 @@ the function. A name like `greet_user` generates `GreetUser`. Reserve that name
 for the generated type.
 
 Use a plain `function ... end` definition with named, explicitly typed
-parameters. Positional arguments are required and cannot have defaults.
-Keywords become options, and keywords typed as `Bool` become flags.
-CLI defaults follow the struct rules, so a flag without a default is false
-and a vector option without a default starts empty. Other keywords without
-defaults are required. Defaults are evaluated when parsing an omitted option
-and must be independent of the other parameters.
+parameters. Positional parameters may have defaults or use `Union{Nothing, T}`,
+and optional positionals must follow required ones. Keywords become options, and
+keywords typed as `Bool` become flags. CLI defaults follow the struct rules, so
+a flag without a default is false, a vector option without a default starts
+empty, and a `Union{Nothing, T}` parameter without a default defaults to
+`nothing`. Other parameters without defaults are required. Defaults are
+evaluated when parsing an omitted argument and must be independent of the other
+parameters.
 
 Use the struct form when you want help text for individual arguments or
 short aliases. The function form does not support varargs or `where` clauses.

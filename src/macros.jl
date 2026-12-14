@@ -56,10 +56,13 @@ _misplaced_marker(marker) =
 
 """
     @positional name::Type
+    @positional name::Type = default
 
-Mark a required positional argument inside an [`@command`](@ref) struct. Positionals
-are read in declaration order and cannot have defaults. The last positional
-may have type `AbstractVector{T}` to collect one or more values parsed as `T`.
+Mark a positional argument inside an [`@command`](@ref) struct. Positionals are
+read in declaration order and are required unless a default is given or the
+field type is `Union{Nothing, T}` (which defaults to `nothing`). Optional
+positionals must follow all required positionals. The last positional may have
+type `AbstractVector{T}` to collect one or more values parsed as `T`.
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
@@ -71,9 +74,10 @@ end
     @option name::Type = default short='n'
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
-in `name` become hyphens. The option is required unless a default is given; the
-default expression is evaluated on each parse where the option is absent.
-Giving the option more than once is an error; the last value does not win.
+in `name` become hyphens. The option is required unless a default is given or
+the field type is `Union{Nothing, T}` (which defaults to `nothing`); the default
+expression is evaluated on each parse where the option is absent. Giving the
+option more than once is an error; the last value does not win.
 
 The exception is an option whose type is an `AbstractVector{T}`, which may be
 repeated: each `--name value` parses `value` as `T` and appends it, replacing the
@@ -135,8 +139,8 @@ end
     @command function name(arg::Type; option::Type = default) ... end
 
 Declare a command whose fields are marked with one of the following:
-- [`@positional`](@ref): required positional (in declaration order);
-- [`@option`](@ref): named value (required unless a default is supplied);
+- [`@positional`](@ref): positional argument (in declaration order; required unless a default is given or the type is `Union{Nothing, T}`);
+- [`@option`](@ref): named value (required unless a default is supplied or the type is `Union{Nothing, T}`);
 - [`@flag`](@ref): Boolean switch with a default of false unless specified.
 
 A string immediately above a declaration becomes its CLI help text. Options and
@@ -145,9 +149,10 @@ flags accept a trailing `short='x'` setting for a one-letter alias.
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
 `Arguably.main(sync_files, SyncFiles, args)`. All parameters need explicit types.
-Positionals are required. Keywords become options, except that `Bool` keywords
-become flags. Defaults follow the struct rules and cannot depend on other
-arguments. Use the struct form for field descriptions and short aliases.
+Positional parameters may have defaults or use `Union{Nothing, T}`; optional
+positionals must follow required ones. Keywords become options, except that
+`Bool` keywords become flags. Defaults follow the struct rules and cannot depend
+on other arguments. Use the struct form for field descriptions and short aliases.
 """
 macro command(definition)
     if Meta.isexpr(definition, :function)
@@ -249,8 +254,6 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
         push!(names, field_name)
         kind === :flag && field_type !== :Bool && field_type !== GlobalRef(Core, :Bool) &&
             throw(ArgumentError("@flag requires a Bool field"))
-        kind === :positional && has_default &&
-            throw(ArgumentError("positional defaults are not supported"))
         if kind !== :positional
             spelling = _kebab_field(field_name)
             occursin(_NAME_PATTERN, spelling) ||
@@ -269,7 +272,10 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
         push!(fields.args, field)
         type_expr = :(fieldtype($name, $field_idx))
         spec_expr = if kind === :positional
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description))
+            default = has_default ?
+                :(() -> $(declaration.args[2])) :
+                :($(GlobalRef(@__MODULE__, :_implicit_positional_default))($type_expr))
+            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default))
         elseif kind === :flag
             default = has_default ? :(() -> $(declaration.args[2])) : :(() -> false)
             :($(GlobalRef(@__MODULE__, :FlagSpec))($(QuoteNode(field_name)), $description, $default, $short))
