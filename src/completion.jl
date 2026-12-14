@@ -65,6 +65,9 @@ function _build_completion_model(commands, subcommand_names)
                     continue
                 end
                 target = "$idx:$(spec.long)"
+                for alias in spec.aliases
+                    target *= "|$idx:$alias"
+                end
                 if !isnothing(spec.short)
                     value_letters *= spec.short
                     target *= "|$idx:-$(spec.short)"

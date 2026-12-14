@@ -129,6 +129,9 @@ function _parse_schema(schema::CommandSchema, argv, program)
     for (idx, spec) in pairs(specs)
         spec isa PositionalSpec && continue
         options[spec.long] = (idx, true)
+        for alias in spec.aliases
+            options[alias] = (idx, true)
+        end
         isnothing(spec.short) || (shorts[spec.short] = (spec.long, spec isa OptionSpec))
         spec isa FlagSpec && (options[spec.negated] = (idx, false))
     end

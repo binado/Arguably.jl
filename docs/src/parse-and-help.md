@@ -91,13 +91,15 @@ cannot be overridden by passing the opposite spelling.
 The exception is an option declared as a `Vector`, which collects every
 occurrence; see [Repeat an option](@ref).
 
-## Add short aliases and custom long names
+## Add short aliases, custom long names, and long aliases
 
 Add `short` or `short='x'` after an option or flag declaration to accept a
 one-letter alias. Bare `short` uses the first letter of the Julia field name,
 while `short='x'` chooses a specific letter. Add `long="name"` to override the
 default kebab-case `--field-name` spelling (and `--no-name` for flags) while
-keeping the Julia field name unchanged. Continue in the same REPL:
+keeping the Julia field name unchanged. Add `aliases=("alias",)` or
+`aliases=("a", "b")` to accept additional long `--alias` spellings without
+changing the Julia field name or help output. Continue in the same REPL:
 
 ```@example parse
 "Fetch a resource."
@@ -136,6 +138,13 @@ unique within its command. Digits are not allowed, so negative numbers such as
 rules in [Give each option once](@ref) apply whichever spelling is used, so
 `-v --no-verbose` is a conflict and diagnostics name the long spelling. A
 `Vector` option with an alias collects `-t a -t b` and `-ta -tb` alike.
+
+Long aliases declared with `aliases=("...",)` follow the same naming rules and
+uniqueness checks as `long="name"`, including collisions with `--help` and
+generated `--no-...` flags. For Boolean switches, a long alias accepts `--alias`
+and `--alias=VALUE` without generating `--no-alias`. Help output continues to
+show only the canonical spelling, while shell completion recognizes long aliases
+when completing option values.
 
 ## Limit an argument to named choices
 
