@@ -43,6 +43,18 @@ end
     @option verbose::Bool
 end
 
+@command struct HiddenCompletionOptions
+    @positional format::OutputFormat
+    @option visible::String = "a" short = 'v'
+    @option secret::OutputFormat = json short = 's' hidden
+    @option debug::Bool short = 'd' hidden
+end
+
+@command struct OnlyHiddenCompletionOptions
+    @option secret::String = "a" short = 's' hidden
+    @option debug::Bool short = 'd' hidden
+end
+
 struct NotACommand
     x::Int
 end
@@ -166,6 +178,22 @@ end
                 ["-h", "--help", "-i", "--identity", "-p", "--port-num", "-d", "--custom", "--no-custom"]
             @test read(`$executable -c $driver completion-test $path --no-`, String) == "--no-custom\n"
             @test read(`$executable -c $driver completion-test $path --identity-`, String) == ""
+        end
+        # Hidden options and switches are omitted from suggestions, including their short and negative forms.
+        mktemp() do path, io
+            Arguably.completion(io, HiddenCompletionOptions, shell; program = "tool")
+            flush(io)
+            @test split(read(`$executable -c $driver completion-test $path -`, String), '\n'; keepempty = false) ==
+                ["-h", "--help", "-v", "--visible"]
+            @test read(`$executable -c $driver completion-test $path --se`, String) == ""
+            @test read(`$executable -c $driver completion-test $path --de`, String) == ""
+            @test read(`$executable -c $driver completion-test $path --no-de`, String) == ""
+        end
+        mktemp() do path, io
+            Arguably.completion(io, OnlyHiddenCompletionOptions, shell; program = "tool")
+            flush(io)
+            @test split(read(`$executable -c $driver completion-test $path -`, String), '\n'; keepempty = false) ==
+                ["-h", "--help"]
         end
     end
 end

@@ -231,4 +231,91 @@ end
     @test occursin("--limit <Int64>", rendered)
 end
 
+@enum HelpFormat json csv
+
+@command struct CustomHelp
+    "Input file."
+    @positional input::String value_name = "SRC"
+
+    "Extra files."
+    @positional extras::Vector{String} value_name = "FILE" required
+
+    "Destination path."
+    @option output::String value_name = "DEST"
+
+    "Optional config."
+    @option config::Union{Nothing, String} value_name = "FILE" short = 'c'
+
+    "Tags to attach."
+    @option tags::Vector{HelpFormat} value_name = "TAG"
+
+    "Internal token."
+    @option secret_token::String = "dev" short = 's' hidden
+
+    "Hidden required key."
+    @option api_key::String hidden
+
+    "Internal flag."
+    @option debug::Bool short = 'd' hidden
+end
+
+@command struct CustomOptionalHelp
+    "Input file."
+    @positional input::String value_name = "SRC"
+
+    "Output format."
+    @positional format::Union{Nothing, HelpFormat} value_name = "FMT"
+end
+
+@command struct OnlyHiddenOptions
+    "Target."
+    @positional target::String value_name = "HOST"
+
+    "Hidden option."
+    @option token::String = "none" hidden
+
+    "Hidden flag."
+    @option trace::Bool short = 't' hidden
+end
+
+@testset "Custom placeholders and hidden options" begin
+    text = Arguably.help(CustomHelp)
+    @test text == """
+        Usage: custom-help --output <DEST> [options] <SRC> <FILE>...
+
+        Arguments:
+          SRC  Input file.
+          FILE  Extra files.
+
+        Options:
+          --output <DEST>  Destination path. (required)
+          -c, --config <FILE>  Optional config.
+          --tags <TAG>...  Tags to attach. [possible values: "json", "csv"]
+          -h, --help  Show this help.
+        """
+
+    optional_text = Arguably.help(CustomOptionalHelp)
+    @test optional_text == """
+        Usage: custom-optional-help <SRC> [FMT]
+
+        Arguments:
+          SRC  Input file.
+          FMT  Output format. [possible values: "json", "csv"] (optional)
+
+        Options:
+          -h, --help  Show this help.
+        """
+
+    only_hidden = Arguably.help(OnlyHiddenOptions)
+    @test only_hidden == """
+        Usage: only-hidden-options <HOST>
+
+        Arguments:
+          HOST  Target.
+
+        Options:
+          -h, --help  Show this help.
+        """
+end
+
 end

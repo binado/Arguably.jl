@@ -48,6 +48,15 @@ end
 end
 Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
 
+@command struct HiddenValueCompletion
+    @positional first_kind::CompletionFormat
+    @positional destination::String
+    @option secret::CompletionFormat = json short = 's' hidden
+    @option debug::Bool short = 'd' hidden
+end
+
+Arguably.completion_hint(::Type{HiddenValueCompletion}, ::Val{:destination}) = :directory
+
 @testset "Static value completions" begin
     @test_throws ArgumentError Arguably.completion(InvalidCompletionHint, :bash)
     bash_driver = raw"""
@@ -169,6 +178,29 @@ Arguably.completion_hint(::Type{InvalidCompletionHint}, ::Val{:path}) = :unknown
                 @test candidates("tool --fmt=j", "j", ["--fmt", "=", "j"]) == ["json"]
             else
                 @test candidates("tool --fmt=j", "j", ["--fmt=j"]) == ["inline:--fmt=", "json"]
+            end
+            # Hidden options and switches still complete values and preserve positional indices when typed.
+            write(path, Arguably.completion(HiddenValueCompletion, shell; program = "tool"))
+            @test candidates("tool --secret j", "j", ["--secret", "j"]) == ["json"]
+            @test candidates("tool -s j", "j", ["-s", "j"]) == ["json"]
+            @test candidates("tool --secret json j", "j", ["--secret", "json", "j"]) == ["json"]
+            @test candidates("tool -s json j", "j", ["-s", "json", "j"]) == ["json"]
+            @test candidates("tool -sjson j", "j", ["-sjson", "j"]) == ["json"]
+            @test candidates("tool --debug j", "j", ["--debug", "j"]) == ["json"]
+            @test candidates("tool -d j", "j", ["-d", "j"]) == ["json"]
+            @test candidates("tool --no-debug j", "j", ["--no-debug", "j"]) == ["json"]
+            @test candidates("tool -ds json j", "j", ["-ds", "json", "j"]) == ["json"]
+            if shell === :bash
+                @test candidates("tool --secret=j", "j", ["--secret", "=", "j"]) == ["json"]
+                @test candidates("tool --secret=j", "--secret=j", ["--secret=j"]) == ["--secret=json"]
+                @test candidates("tool --secret=json j", "j", ["--secret", "=", "json", "j"]) == ["json"]
+                @test candidates("tool -sj", "-sj", ["-sj"]) == ["-sjson"]
+                @test candidates("tool -d json path", "path", ["-d", "json", "path"]) == ["path-directory"]
+            else
+                @test candidates("tool --secret=j", "j", ["--secret=j"]) == ["inline:--secret=", "json"]
+                @test candidates("tool --secret=json j", "j", ["--secret=json", "j"]) == ["json"]
+                @test candidates("tool -sj", "-sj", ["-sj"]) == ["inline:-s", "json"]
+                @test candidates("tool -d json path", "path", ["-d", "json", "path"]) == ["paths:-/-file"]
             end
         end
     end
