@@ -312,7 +312,7 @@ end
     pos_default = Arguably.PositionalSpec(:x, Int, "desc")
     @test isnothing(pos_default.parser) && isnothing(pos_default.validate)
     opt_default = Arguably.OptionSpec(:x, Int, "desc", nothing, 'x')
-    @test isnothing(opt_default.parser) && isnothing(opt_default.validate)
+    @test isnothing(opt_default.parser) && isnothing(opt_default.validate) && isnothing(opt_default.delimiter)
 end
 
 @testset "Field parser and validator declarations" begin
@@ -454,6 +454,50 @@ end
     @test specs[3].long == "--custom"
     @test specs[3].negated == "--no-custom"
     @test specs[3].short === 'd'
+end
+
+@testset "Vector option delimiter declarations" begin
+    function declaration_error(fields)
+        code = "using Arguably; @command struct BadDelimiter\n$fields\nend"
+        return try
+            Core.eval(Module(), Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+
+    for (fields, expected) in (
+            ("@positional a::Vector{String} delimiter=','", ArgumentError("positional arguments cannot have a delimiter")),
+            ("@positional a::String delimiter=','", ArgumentError("positional arguments cannot have a delimiter")),
+            ("@option a::String delimiter=','", ArgumentError("delimiter is only supported on vector options, got String")),
+            ("@option a::Union{Nothing, String} delimiter=','", ArgumentError("delimiter is only supported on vector options, got Union{Nothing, String}")),
+            ("@option a::Union{Nothing, Vector{String}} delimiter=','", ArgumentError("delimiter is only supported on vector options, got Union{Nothing, Vector{String}}")),
+            ("@option a::Bool delimiter=','", ArgumentError("delimiter is only supported on vector options, got Bool")),
+            ("@option a::Vector{String} delimiter=\",\"", ArgumentError("delimiter must be a single Char such as delimiter=',', got \",\"")),
+            ("@option a::Vector{String} delimiter", ArgumentError("delimiter requires a character such as delimiter=','")),
+            ("@option a::Vector{String} delimiter=',' delimiter=':'", ArgumentError("delimiter given twice")),
+            ("@option a::Vector{String} delimiter=nothing delimiter=','", ArgumentError("delimiter given twice")),
+            ("@option a::Vector{String} delimiter=','", nothing),
+            ("@option(a::Vector{String}, short='a', delimiter=':')", nothing),
+        )
+        @test declaration_error(fields) == expected
+    end
+
+    # Raw delimiter expression resolves in the caller's module.
+    caller = Module()
+    Core.eval(caller, :(using Arguably))
+    Core.eval(
+        caller,
+        quote
+            const LOCAL_DELIM = ';'
+            @command struct LocalDelimiter
+                @option tags::Vector{String} delimiter = LOCAL_DELIM
+            end
+        end,
+    )
+    parsed = Arguably.parse(caller.LocalDelimiter, ["--tags=a;b"])
+    @test parsed.tags == ["a", "b"]
 end
 
 end

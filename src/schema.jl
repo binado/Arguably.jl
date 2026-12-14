@@ -6,6 +6,15 @@ function _check_completion_hint(hint)
     return hint
 end
 
+function _check_delimiter(delimiter, type::Type)
+    isnothing(delimiter) && return nothing
+    delimiter isa Char ||
+        throw(ArgumentError("delimiter must be a single Char such as delimiter=',', got $(repr(delimiter))"))
+    type <: AbstractVector ||
+        throw(ArgumentError("delimiter is only supported on vector options, got $type"))
+    return delimiter
+end
+
 struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     field::Symbol
     type::Type
@@ -44,6 +53,7 @@ struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     value_name::Union{Nothing, String}
     hidden::Bool
     hint::Union{Nothing, Symbol}
+    delimiter::Union{Nothing, Char}
 end
 
 struct FlagSpec{D <: Function} <: ArgumentSpec
@@ -72,6 +82,7 @@ function OptionSpec(
         value_name::Union{Nothing, String} = nothing,
         hidden::Bool = false,
         hint = nothing,
+        delimiter = nothing,
     ) where {D <: Union{Nothing, Function}, P, V}
     return OptionSpec{D, P, V}(
         field,
@@ -85,6 +96,7 @@ function OptionSpec(
         value_name,
         hidden,
         _check_completion_hint(hint),
+        _check_delimiter(delimiter, type),
     )
 end
 

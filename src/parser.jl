@@ -28,7 +28,13 @@ end
 function _push_argument!(values, idx, spec, text, label)
     element_type = eltype(spec.type)
     isassigned(values, idx) || (values[idx] = element_type[])
-    push!(values[idx], _convert_field_value(spec, element_type, text, label))
+    if spec isa OptionSpec && !isnothing(spec.delimiter)
+        for piece in split(text, spec.delimiter; keepempty = true)
+            push!(values[idx], _convert_field_value(spec, element_type, piece, label))
+        end
+    else
+        push!(values[idx], _convert_field_value(spec, element_type, text, label))
+    end
     return nothing
 end
 

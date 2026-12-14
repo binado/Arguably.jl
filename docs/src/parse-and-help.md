@@ -204,6 +204,31 @@ print(Arguably.help(Tag))
 Each occurrence takes a single value, so pass `--labels a --labels b` rather
 than `--labels a b`.
 
+To also accept delimited values in a single token, add `delimiter=','` (any
+`Char`) on an `AbstractVector{T}` option:
+
+```@example parse
+@command struct DelimitedTags
+    "Comma-separated labels."
+    @option tags::Vector{String} delimiter = ','
+end
+
+println(Arguably.parse(DelimitedTags, ["--tags=a,b", "--tags", "c"]).tags)
+```
+
+Each supplied occurrence is split on that single character with no quoting or
+escape syntax, preserving order and empty pieces (`--tags=a,,b` produces
+`["a", "", "b"]`, and `--tags=` produces `[""]`). Each piece is converted and
+validated individually, so `parser` and `validate` run per element. Repeating
+the option still appends. Without `delimiter`, values are not split
+(`--labels=a,b` produces `["a,b"]`).
+
+If a value contains spaces or shell metacharacters, quote the token in your
+shell (such as `--tags="a, b"`) so the shell passes it as one argument for
+Arguably to split; Arguably itself does not interpret quotes or escapes inside
+the value. Shell completion of partial delimited segments (such as completing
+after a comma in `--tags=a,`) is deferred.
+
 ## Accept a custom argument type
 
 Extend [`Arguably.parse_value`](@ref) for a type you own when it needs a custom
