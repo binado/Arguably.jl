@@ -66,6 +66,18 @@ end
     end
 end
 
+@command struct SpacedAttributes
+    @positional target::String
+    @option port::Int = 1 + 2 short = 'p'
+    @flag verbose::Bool = true short = 'v'
+end
+
+@command struct ParenthesizedAttributes
+    @positional(target::String)
+    @option(port::Int = 1 + 2, short = 'p')
+    @flag(verbose::Bool = true, short = 'v')
+end
+
 @testset "Short alias declarations" begin
     function declaration_error(fields)
         code = "using Arguably; @command struct BadShort\n$fields\nend"
@@ -86,13 +98,46 @@ end
             ("@option a::Int short='é'", letter_error("'é'")),
             ("@option a::Int short='-'", letter_error("'-'")),
             ("@positional a::Int short='a'", ArgumentError("positional arguments cannot have a short alias")),
+            ("@positional(a::Int, short='a')", ArgumentError("positional arguments cannot have a short alias")),
+            ("@positional a::Int short", ArgumentError("positional arguments cannot have a short alias")),
             ("@option a::Int short='a' short='b'", ArgumentError("short alias given twice")),
+            ("@option(a::Int, short='a', short='b')", ArgumentError("short alias given twice")),
+            ("@flag a::Bool short='a' short='b'", ArgumentError("short alias given twice")),
+            ("@option a::Int short", ArgumentError("short alias requires a value such as short='o'")),
+            ("@flag a::Bool short", ArgumentError("short alias requires a value such as short='o'")),
             ("@option a::Int long='a'", ArgumentError("unknown field setting: long = 'a'")),
+            ("@option a::Int hidden", ArgumentError("unknown field setting: hidden")),
+            ("@flag a::Bool hidden", ArgumentError("unknown field setting: hidden")),
+            ("@positional a::Int hidden", ArgumentError("unknown field setting: hidden")),
+            ("@option a::Int 123", ArgumentError("malformed field setting: 123")),
+            ("@option a::Int foo()", ArgumentError("malformed field setting: foo()")),
+            ("@option a::Int a + b", ArgumentError("malformed field setting: a + b")),
+            ("@option a::Int 1 = 2", ArgumentError("malformed field setting: 1 = 2")),
+            ("@option port::Int = 1 + 2 short='p'", nothing),
+            ("@option(port::Int = 1 + 2, short='p')", nothing),
             ("@flag a::Bool = true short='a'", nothing),
             ("Arguably.@option a::Int short='a'", nothing),
         )
         @test declaration_error(fields) == expected
     end
+end
+
+@testset "Spaced and parenthesized field attributes" begin
+    spaced_default = Arguably.parse(SpacedAttributes, ["src"])
+    paren_default = Arguably.parse(ParenthesizedAttributes, ["src"])
+    @test (spaced_default.target, spaced_default.port, spaced_default.verbose) == ("src", 3, true)
+    @test (paren_default.target, paren_default.port, paren_default.verbose) == ("src", 3, true)
+
+    spaced_custom = Arguably.parse(SpacedAttributes, ["dst", "-p", "22", "--no-verbose"])
+    paren_custom = Arguably.parse(ParenthesizedAttributes, ["dst", "-p", "22", "--no-verbose"])
+    @test (spaced_custom.target, spaced_custom.port, spaced_custom.verbose) == ("dst", 22, false)
+    @test (paren_custom.target, paren_custom.port, paren_custom.verbose) == ("dst", 22, false)
+
+    spaced_specs = Arguably._schema(SpacedAttributes).specs
+    paren_specs = Arguably._schema(ParenthesizedAttributes).specs
+    @test length(spaced_specs) == length(paren_specs) == 3
+    @test spaced_specs[2].short === paren_specs[2].short === 'p'
+    @test spaced_specs[3].short === paren_specs[3].short === 'v'
 end
 
 @testset "Subcommand declarations" begin
