@@ -57,12 +57,15 @@ _misplaced_marker(marker) =
 """
     @positional name::Type
     @positional name::Type = default
+    @positional name::AbstractVector{T} required
 
 Mark a positional argument inside an [`@command`](@ref) struct. Positionals are
-read in declaration order and are required unless a default is given or the
-field type is `Union{Nothing, T}` (which defaults to `nothing`). Optional
-positionals must follow all required positionals. The last positional may have
-type `AbstractVector{T}` to collect one or more values parsed as `T`.
+read in declaration order and are required unless a default is given, the field
+type is `Union{Nothing, T}` (which defaults to `nothing`), or the field type is
+`AbstractVector{T}` (which defaults to an empty vector). Optional positionals
+must follow all required positionals. The last positional may have type
+`AbstractVector{T}` to collect zero or more values parsed as `T`; add `required`
+to require at least one value.
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
@@ -74,6 +77,7 @@ end
     @option name::Type = default short
     @option name::Type = default short='n'
     @option name::Type = default long="custom-name"
+    @option name::AbstractVector{T} required
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens by default; pass `long="custom-name"` to override the
@@ -94,14 +98,14 @@ use `--name=false` or `--no-name` instead. Giving opposite values is reported
 as a conflict, and repeating the same effective value is reported as given
 twice.
 
-<<<<<<< HEAD
 Options typed as `Union{Nothing, Bool}`, `Vector{Bool}`, or positional
 `Bool` arguments are not switches and still take explicit values.
 
 The exception to single-occurrence rules is an option whose type is an
 `AbstractVector{T}`, which may be repeated: each `--name value` parses
 `value` as `T` and appends it, replacing the default. Without an explicit
-default, it defaults to an empty vector.
+default, it defaults to an empty vector unless marked `required`, which requires
+at least one occurrence.
 
 A trailing `short='n'` (or bare `short` to use the first letter of `name`) also
 accepts `-n value` and `-nvalue` (or sets a Boolean switch with `-n`; there is no
@@ -136,6 +140,7 @@ function _field_attributes(kind, settings)
     short = nothing
     infer_short = false
     long = nothing
+    required = false
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
         if name === :short
@@ -155,11 +160,15 @@ function _field_attributes(kind, settings)
             value isa String ||
                 throw(ArgumentError("long option name must be a string such as long=\"name\", got $(repr(value))"))
             long = value
+        elseif name === :required
+            has_value && throw(ArgumentError("required does not take a value"))
+            required && throw(ArgumentError("required given twice"))
+            required = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short, infer_short, long)
+    return (; short, infer_short, long, required)
 end
 
 """
@@ -167,12 +176,13 @@ end
     @command function name(arg::Type; option::Type = default) ... end
 
 Declare a command whose fields are marked with one of the following:
-- [`@positional`](@ref): positional argument (in declaration order; required unless a default is given or the type is `Union{Nothing, T}`);
-- [`@option`](@ref): named option (required unless a default is supplied or the type is `Union{Nothing, T}`; exact `Bool` fields become Boolean switches defaulting to `false`).
+- [`@positional`](@ref): positional argument (in declaration order; required unless a default is given, the type is `Union{Nothing, T}`, or the type is `AbstractVector{T}`);
+- [`@option`](@ref): named option (required unless a default is supplied, the type is `Union{Nothing, T}`, or the type is `AbstractVector{T}`; exact `Bool` fields become Boolean switches defaulting to `false`).
 
 A string immediately above a declaration becomes its CLI help text. Options
-accept trailing `short` or `short='x'` settings for a one-letter alias, and
-`long="name"` to override the long option name.
+accept trailing `short` or `short='x'` settings for a one-letter alias,
+`long="name"` to override the long option name, and `required` on vector fields
+to require at least one value.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
@@ -260,6 +270,8 @@ function _struct_command(definition)
         attrs = _field_attributes(kind, settings)
         short = attrs.short
         has_default = declaration isa Expr && declaration.head === :(=)
+        attrs.required && has_default &&
+            throw(ArgumentError("required cannot be combined with a default value"))
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
             field.args[1] isa Symbol || throw(ArgumentError("command fields need an explicit type"))
@@ -286,12 +298,12 @@ function _struct_command(definition)
         spec_expr = if kind === :positional
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
-                :($(GlobalRef(@__MODULE__, :_implicit_positional_default))($type_expr))
+                :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
             :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default))
         else
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
-                :($(GlobalRef(@__MODULE__, :_implicit_default))($type_expr))
+                :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
             :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name))
         end
         push!(specs.args, spec_expr)

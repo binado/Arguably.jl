@@ -236,20 +236,100 @@ end
     @option verbose::Bool
 end
 
+@command struct RequiredCopyKeys
+    @positional destination::String
+    @positional sources::Vector{Key} required
+    @option count::Int = 1
+    @option verbose::Bool
+end
+
 @command struct Formats
     @positional formats::AbstractVector{OutputFormat}
 end
 
+@command struct RequiredFormats
+    @positional formats::AbstractVector{OutputFormat} required
+end
+
+const vec_default_calls = Ref(0)
+function default_vec()
+    vec_default_calls[] += 1
+    return String["fallback"]
+end
+
+@command struct LazyVectorDefaults
+    @positional items::Vector{String} = default_vec()
+    @option tags::Vector{String} = default_vec()
+end
+
+@command struct OptionalBeforeDefaultVector
+    @positional first::String = "a"
+    @positional rest::Vector{String}
+end
+
+@command struct NullableBeforeDefaultVector
+    @positional first::Union{Nothing, Int}
+    @positional rest::Vector{String}
+end
+
+@command struct RequiredVectorOption
+    @option tags::Vector{String} required short = 't'
+    @option count::Int = 1
+end
+
 @testset "Trailing vector positionals" begin
+    # Default zero-or-more positional vectors
+    empty_copy = Arguably.parse(CopyKeys, ["out", "--verbose"])
+    @test empty_copy.destination == "out"
+    @test empty_copy.sources == Key[] && empty_copy.sources isa Vector{Key}
+    @test empty_copy.verbose
+    @test Arguably.parse(CopyKeys, ["out"]).sources !== empty_copy.sources
+
     parsed = Arguably.parse(CopyKeys, ["out", "a", "--count", "2", "b", "--verbose", "--", "--help"])
     @test parsed.destination == "out"
     @test parsed.sources == Key[Key("A"), Key("B"), Key("--HELP")]
     @test parsed.count == 2 && parsed.verbose
-    @test occursin("<destination> <sources>...", Arguably.help(CopyKeys))
+    @test occursin("<destination> [sources]...", Arguably.help(CopyKeys))
+
+    empty_formats = Arguably.parse(Formats, String[])
+    @test empty_formats.formats == OutputFormat[]
+    @test Arguably.parse(Formats, String[]).formats !== empty_formats.formats
     @test Arguably.parse(Formats, ["json"]).formats == [json]
     @test Arguably.parse(Formats, ["json", "csv"]).formats == [json, csv]
-    @test_throws "missing required argument sources" Arguably.parse(CopyKeys, ["out", "--verbose"])
     @test_throws "invalid value \"xml\" for formats (expected one of: \"json\", \"csv\")" Arguably.parse(Formats, ["csv", "xml"])
+
+    # Required one-or-more positional vectors
+    req_parsed = Arguably.parse(RequiredCopyKeys, ["out", "a", "--count", "2", "b", "--verbose", "--", "--help"])
+    @test req_parsed.destination == "out"
+    @test req_parsed.sources == Key[Key("A"), Key("B"), Key("--HELP")]
+    @test req_parsed.count == 2 && req_parsed.verbose
+    @test occursin("<destination> <sources>...", Arguably.help(RequiredCopyKeys))
+    @test_throws "missing required argument sources" Arguably.parse(RequiredCopyKeys, ["out", "--verbose"])
+    @test Arguably.parse(RequiredFormats, ["json"]).formats == [json]
+    @test Arguably.parse(RequiredFormats, ["json", "csv"]).formats == [json, csv]
+    @test_throws "missing required argument formats" Arguably.parse(RequiredFormats, String[])
+    @test_throws "invalid value \"xml\" for formats (expected one of: \"json\", \"csv\")" Arguably.parse(RequiredFormats, ["csv", "xml"])
+
+    # Lazy explicit defaults on vector positionals and options
+    vec_default_calls[] = 0
+    lazy_empty = Arguably.parse(LazyVectorDefaults, String[])
+    @test lazy_empty.items == ["fallback"]
+    @test lazy_empty.tags == ["fallback"]
+    @test vec_default_calls[] == 2
+    lazy_given = Arguably.parse(LazyVectorDefaults, ["one", "--tags", "t1"])
+    @test lazy_given.items == ["one"]
+    @test lazy_given.tags == ["t1"]
+    @test vec_default_calls[] == 2
+
+    # Optional scalar before default zero-or-more vector positional is allowed
+    @test Arguably.parse(OptionalBeforeDefaultVector, String[]).first == "a"
+    @test Arguably.parse(OptionalBeforeDefaultVector, String[]).rest == String[]
+    @test Arguably.parse(OptionalBeforeDefaultVector, ["b", "c", "d"]).rest == ["c", "d"]
+    @test isnothing(Arguably.parse(NullableBeforeDefaultVector, String[]).first)
+    @test Arguably.parse(NullableBeforeDefaultVector, String[]).rest == String[]
+    @test Arguably.parse(NullableBeforeDefaultVector, ["5", "x"]).first == 5
+    @test Arguably.parse(NullableBeforeDefaultVector, ["5", "x"]).rest == ["x"]
+
     @test_throws ArgumentError @eval @command struct MisplacedVector
         @positional sources::Vector{String}
         @option verbose::Bool
@@ -278,6 +358,12 @@ end
     @test occursin("--ports <Int64>...  Port to expose.\n", help)
     @test occursin("--formats <$(OutputFormat)>...  Output encoding. [possible values: \"json\", \"csv\"]\n", help)
     @test !occursin("(required)", help)
+    @test_throws "missing required argument --tags" Arguably.parse(RequiredVectorOption, String[])
+    req_opt = Arguably.parse(RequiredVectorOption, ["-ta", "--tags=b"])
+    @test req_opt.tags == ["a", "b"] && req_opt.count == 1
+    req_opt_help = Arguably.help(RequiredVectorOption)
+    @test startswith(req_opt_help, "Usage: required-vector-option --tags <String>... [options]\n")
+    @test occursin("  -t, --tags <String>...   (required)\n", req_opt_help)
     for (argv, message) in (
             (["--ports", "80", "--ports", "x"], "invalid value \"x\" for --ports (expected Int64)"),
             (["--formats", "xml"], "invalid value \"xml\" for --formats (expected one of: \"json\", \"csv\")"),
@@ -618,11 +704,11 @@ end
     end
     @test_throws ArgumentError @eval @command struct OptionalBeforeRequiredVector
         @positional first::String = "a"
-        @positional rest::Vector{String}
+        @positional rest::Vector{String} required
     end
     @test_throws ArgumentError @eval @command struct NullableBeforeRequiredVector
         @positional first::MaybeInt
-        @positional rest::Vector{String}
+        @positional rest::Vector{String} required
     end
 end
 

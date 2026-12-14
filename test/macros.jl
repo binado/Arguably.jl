@@ -151,6 +151,33 @@ end
             ("@option(port::Int = 1 + 2, short='p')", nothing),
             ("@option a::Bool = true short='a'", nothing),
             ("Arguably.@option a::Int short='a'", nothing),
+            ("@positional sources::Vector{String} required", nothing),
+            ("@option tags::Vector{String} required", nothing),
+            ("@option(tags::Vector{String}, short='t', required)", nothing),
+            ("@option tags::Vector{String} required short='t'", nothing),
+            ("@positional sources::Vector{String} required=true", ArgumentError("required does not take a value")),
+            ("@option tags::Vector{String} required=false", ArgumentError("required does not take a value")),
+            ("@positional sources::Vector{String} required required", ArgumentError("required given twice")),
+            ("@option tags::Vector{String} required required", ArgumentError("required given twice")),
+            ("@option verbose::Bool required", ArgumentError("required is only supported on vector fields, got Bool")),
+            (
+                "@positional sources::Vector{String} = [\"a\"] required",
+                ArgumentError("required cannot be combined with a default value"),
+            ),
+            (
+                "@option tags::Vector{String} = [\"a\"] required",
+                ArgumentError("required cannot be combined with a default value"),
+            ),
+            ("@positional name::String required", ArgumentError("required is only supported on vector fields, got String")),
+            ("@option count::Int required", ArgumentError("required is only supported on vector fields, got $Int")),
+            (
+                "@positional maybe::Union{Nothing, Vector{String}} required",
+                ArgumentError("required is only supported on vector fields, got Union{Nothing, Vector{String}}"),
+            ),
+            (
+                "@option maybe::Union{Nothing, Vector{String}} required",
+                ArgumentError("required is only supported on vector fields, got Union{Nothing, Vector{String}}"),
+            ),
         )
         @test declaration_error(fields) == expected
     end
