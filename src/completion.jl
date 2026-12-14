@@ -53,11 +53,13 @@ function _build_completion_model(commands, subcommand_names)
                 _is_repeated(spec) && (repeated_position = position)
                 position += 1
             else
-                isnothing(spec.short) || push!(options, "-$(spec.short)")
-                push!(options, spec.long)
+                if !spec.hidden
+                    isnothing(spec.short) || push!(options, "-$(spec.short)")
+                    push!(options, spec.long)
+                end
                 if spec isa FlagSpec
                     isnothing(spec.short) || (flag_letters *= spec.short)
-                    push!(options, spec.negated)
+                    spec.hidden || push!(options, spec.negated)
                     continue
                 end
                 target = "$idx:$(spec.long)"

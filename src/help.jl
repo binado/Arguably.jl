@@ -106,9 +106,10 @@ end
 
 function _write_option_header(io, spec::OptionSpec, theme)
     repeated = _is_repeated(spec)
+    placeholder = something(spec.value_name, repeated ? eltype(spec.type) : _value_type(spec.type))
     print(io, " ")
     return printstyled(
-        io, "<", repeated ? eltype(spec.type) : _value_type(spec.type), ">", repeated ? "..." : "";
+        io, "<", placeholder, ">", repeated ? "..." : "";
         color = theme.highlight
     )
 end
@@ -121,9 +122,11 @@ end
 _write_option_choices(io, ::FlagSpec) = nothing
 _write_option_choices(io, spec::OptionSpec) = _help_choices(io, spec.type)
 
+_positional_placeholder(spec::PositionalSpec) = something(spec.value_name, spec.field)
+
 function _write_help(io, schema::CommandSchema, program, theme)
     positionals = [spec for spec in schema.specs if spec isa PositionalSpec]
-    options = [spec for spec in schema.specs if !(spec isa PositionalSpec)]
+    options = [spec for spec in schema.specs if !(spec isa PositionalSpec) && !spec.hidden]
     printstyled(io, "Usage:"; bold = true)
     print(io, " ", program)
     has_optional = false
@@ -139,7 +142,10 @@ function _write_help(io, schema::CommandSchema, program, theme)
     for spec in positionals
         print(io, " ")
         open, close = _is_required(spec) ? ("<", ">") : ("[", "]")
-        printstyled(io, open, spec.field, close, _is_repeated(spec) ? "..." : ""; color = theme.highlight)
+        printstyled(
+            io, open, _positional_placeholder(spec), close, _is_repeated(spec) ? "..." : "";
+            color = theme.highlight
+        )
     end
     println(io)
     summary = _summary(schema.type)
@@ -148,7 +154,7 @@ function _write_help(io, schema::CommandSchema, program, theme)
         _help_section(io, "Arguments:")
         for spec in positionals
             print(io, "  ")
-            printstyled(io, spec.field; color = theme.highlight)
+            printstyled(io, _positional_placeholder(spec); color = theme.highlight)
             print(io, "  ", spec.description)
             _help_choices(io, spec.type)
             _is_required(spec) || print(io, " (optional)")

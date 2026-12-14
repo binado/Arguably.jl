@@ -916,4 +916,40 @@ end
     @test_throws TypeError Arguably.parse(HookErrors, ["1", "--bad-validate", "2"])
 end
 
+@command struct HiddenAndPlaceholders
+    @positional target::Int value_name = "PORT"
+    @option output_file::String value_name = "DEST"
+    @option secret_token::String short = 's' hidden
+    @option debug::Bool short = 'd' hidden
+end
+
+@testset "Placeholders and hidden options parsing" begin
+    # Field names, diagnostics, and requiredness are unaffected by value_name and hidden.
+    @test fieldnames(HiddenAndPlaceholders) == (:target, :output_file, :secret_token, :debug)
+    parsed = Arguably.parse(HiddenAndPlaceholders, ["8080", "--output-file", "out.txt", "-s", "tok", "-d"])
+    @test parsed.target == 8080
+    @test parsed.output_file == "out.txt"
+    @test parsed.secret_token == "tok"
+    @test parsed.debug === true
+
+    parsed_neg = Arguably.parse(HiddenAndPlaceholders, ["8080", "--output-file=out.txt", "--secret-token=tok", "--no-debug"])
+    @test parsed_neg.debug === false
+
+    err_missing_hidden = try
+        Arguably.parse(HiddenAndPlaceholders, ["8080", "--output-file", "out.txt"])
+    catch err
+        err
+    end
+    @test err_missing_hidden isa Arguably.CLIError
+    @test err_missing_hidden.message == "missing required argument --secret-token"
+
+    err_invalid_pos = try
+        Arguably.parse(HiddenAndPlaceholders, ["nope", "--output-file", "out.txt", "-s", "tok"])
+    catch err
+        err
+    end
+    @test err_invalid_pos isa Arguably.CLIError
+    @test err_invalid_pos.message == "invalid value \"nope\" for target (expected Int64)"
+end
+
 end

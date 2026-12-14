@@ -7,6 +7,7 @@ struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     default::D
     parser::P
     validate::V
+    value_name::Union{Nothing, String}
 end
 
 function PositionalSpec(
@@ -16,8 +17,9 @@ function PositionalSpec(
         default::D = nothing;
         parser::P = nothing,
         validate::V = nothing,
+        value_name::Union{Nothing, String} = nothing,
     ) where {D <: Union{Nothing, Function}, P, V}
-    return PositionalSpec{D, P, V}(field, type, description, default, parser, validate)
+    return PositionalSpec{D, P, V}(field, type, description, default, parser, validate, value_name)
 end
 
 struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
@@ -29,6 +31,8 @@ struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     default::D
     parser::P
     validate::V
+    value_name::Union{Nothing, String}
+    hidden::Bool
 end
 
 struct FlagSpec{D <: Function} <: ArgumentSpec
@@ -38,6 +42,7 @@ struct FlagSpec{D <: Function} <: ArgumentSpec
     short::Union{Nothing, Char}
     description::String
     default::D
+    hidden::Bool
 end
 
 _kebab_field(field::Symbol) = replace(string(field), '_' => '-')
@@ -53,8 +58,12 @@ function OptionSpec(
         long::String = _option_name(field);
         parser::P = nothing,
         validate::V = nothing,
+        value_name::Union{Nothing, String} = nothing,
+        hidden::Bool = false,
     ) where {D <: Union{Nothing, Function}, P, V}
-    return OptionSpec{D, P, V}(field, type, long, short, description, default, parser, validate)
+    return OptionSpec{D, P, V}(
+        field, type, long, short, description, default, parser, validate, value_name, hidden
+    )
 end
 
 function FlagSpec(
@@ -62,9 +71,10 @@ function FlagSpec(
         description::String,
         default::D,
         short::Union{Nothing, Char},
-        long::String = _option_name(field),
+        long::String = _option_name(field);
+        hidden::Bool = false,
     ) where {D <: Function}
-    return FlagSpec{D}(field, long, _negated_long(long), short, description, default)
+    return FlagSpec{D}(field, long, _negated_long(long), short, description, default, hidden)
 end
 
 _label(spec::PositionalSpec) = string(spec.field)
@@ -88,8 +98,17 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
             spec isa OptionSpec && spec.type === Bool || return spec
             isnothing(spec.parser) || throw(ArgumentError("Boolean switches cannot have a custom parser"))
             isnothing(spec.validate) || throw(ArgumentError("Boolean switches cannot have a validation predicate"))
+            isnothing(spec.value_name) || throw(ArgumentError("Boolean switches cannot have a value_name"))
             default = something(spec.default, () -> false)
-            return FlagSpec(spec.field, spec.long, _negated_long(spec.long), spec.short, spec.description, default)
+            return FlagSpec(
+                spec.field,
+                spec.long,
+                _negated_long(spec.long),
+                spec.short,
+                spec.description,
+                default,
+                spec.hidden,
+            )
         end
         repeated = false
         optional = false

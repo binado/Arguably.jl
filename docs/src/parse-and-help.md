@@ -262,6 +262,31 @@ field-specific `Arguably.CLIError` when it returns `false`. Both hooks run only
 when an argument is supplied; defaults, omitted `Union{Nothing, T}` fields,
 `Arguably.help`, and `Arguably.completion` never call them.
 
+## Customize help placeholders and hide options
+
+Add `value_name="NAME"` after a `@positional` or `@option` declaration to
+customize the placeholder shown in usage and help text without changing parsing,
+error messages, or the struct field name.
+
+Add bare `hidden` after an `@option` declaration to omit it from
+usage, help output, and shell completion suggestions. Hidden options and switches
+still parse normally when typed explicitly. Hiding a required option does not
+make it optional; omitting it still fails with `Arguably.CLIError`.
+
+```@example parse
+@command struct Upload
+    "File to upload."
+    @positional file::String value_name="FILE"
+
+    "Target endpoint."
+    @option endpoint::String = "https://example.com" value_name="URL"
+
+    "Internal debug flag."
+    @option debug::Bool hidden
+end
+
+print(Arguably.help(Upload))
+```
 ## Terminal styling
 
 Use `Arguably.main(run, Sync; color=:auto)` to style help on stdout and usage

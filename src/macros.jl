@@ -59,6 +59,7 @@ _misplaced_marker(marker) =
     @positional name::Type = default
     @positional name::AbstractVector{T} required
     @positional name::Type parser=f validate=pred
+    @positional name::Type value_name="NAME"
 
 Mark a positional argument inside an [`@command`](@ref) struct. Positionals are
 read in declaration order and are required unless a default is given, the field
@@ -73,6 +74,9 @@ Trailing `parser=f` overrides [`Arguably.parse_value`](@ref) for this field
 supplied. Trailing `validate=pred` calls `pred(value)::Bool` after conversion
 and rejects `false` as an invalid value. Neither hook runs on defaults, help,
 or completion.
+
+A trailing `value_name="NAME"` overrides the placeholder shown in help output
+without changing parsing, diagnostics, or the struct field name.
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
@@ -86,6 +90,7 @@ end
     @option name::Type = default long="custom-name"
     @option name::AbstractVector{T} required
     @option name::Type = default parser=f validate=pred
+    @option name::Type = default value_name="NAME" hidden
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens by default; pass `long="custom-name"` to override the
@@ -129,6 +134,11 @@ Trailing `parser=f` overrides [`Arguably.parse_value`](@ref) for this field
 supplied. Trailing `validate=pred` calls `pred(value)::Bool` after conversion
 and rejects `false` as an invalid value. Neither hook runs on defaults, help,
 or completion.
+
+A trailing `value_name="NAME"` overrides the value placeholder shown in help
+output, and bare `hidden` omits the option (including its `--no-name` switch
+form) from help and shell completion suggestions while still parsing it
+normally. Hiding a required option does not make it optional.
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -159,6 +169,8 @@ function _field_attributes(kind, settings)
     has_parser = false
     validate = nothing
     has_validate = false
+    value_name = nothing
+    hidden = false
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
         if name === :short
@@ -192,11 +204,22 @@ function _field_attributes(kind, settings)
             has_validate && throw(ArgumentError("validate given twice"))
             validate = value
             has_validate = true
+        elseif name === :value_name
+            has_value || throw(ArgumentError("value_name requires a string such as value_name=\"FILE\""))
+            isnothing(value_name) || throw(ArgumentError("value_name given twice"))
+            value isa String && !isempty(strip(value)) && !occursin(r"[\r\n]", value) ||
+                throw(ArgumentError("value_name must be a non-empty single-line string, got $(repr(value))"))
+            value_name = value
+        elseif name === :hidden
+            kind === :positional && throw(ArgumentError("positional arguments cannot be hidden"))
+            has_value && throw(ArgumentError("hidden does not take a value; write hidden without ="))
+            hidden && throw(ArgumentError("hidden given twice"))
+            hidden = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short, infer_short, long, required, parser, validate)
+    return (; short, infer_short, long, required, parser, validate, value_name, hidden)
 end
 
 """
@@ -209,9 +232,10 @@ Declare a command whose fields are marked with one of the following:
 
 A string immediately above a declaration becomes its CLI help text. Options
 accept trailing `short` or `short='x'` settings for a one-letter alias,
-`long="name"` to override the long option name, and `required` on vector fields
-to require at least one value. Positionals and options also accept trailing
-`parser=f` and `validate=pred` settings.
+`long="name"` to override the long option name, `required` on vector fields
+to require at least one value, and bare `hidden` to omit them from help and
+completion suggestions. Positionals and options also accept trailing
+`parser=f`, `validate=pred`, and `value_name="NAME"` settings.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
@@ -300,6 +324,8 @@ function _struct_command(definition)
         short = attrs.short
         parser = attrs.parser
         validate = attrs.validate
+        value_name = attrs.value_name
+        hidden = attrs.hidden
         has_default = declaration isa Expr && declaration.head === :(=)
         attrs.required && has_default &&
             throw(ArgumentError("required cannot be combined with a default value"))
@@ -330,12 +356,12 @@ function _struct_command(definition)
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate))
+            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name))
         else
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden))
         end
         push!(specs.args, spec_expr)
         description = ""
