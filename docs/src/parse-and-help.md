@@ -51,7 +51,7 @@ between values. After `--`, every remaining token is a positional value.
 @command struct CopyFiles
     @positional destination::String
     @positional sources::Vector{String}
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 cmd = Arguably.parse(CopyFiles, ["out", "a", "--verbose", "b", "--", "-c"])
@@ -67,10 +67,13 @@ each source.
 Arguably rejects an option or flag given more than once instead of letting the
 last occurrence win, so a command line cannot silently override itself. A
 repeated option such as `--height 2 --height 3` fails with
-`option --height was given twice`. For a flag declared as `@flag push::Bool`,
-the positive spelling also accepts an attached Boolean value (`--push=true`,
-`--push=false`, `--push=1`, `--push=0`), while `--push` never consumes the next
-argument and `--no-push` does not take a value. `--push --no-push` and
+`option --height was given twice`. For a Boolean switch declared as
+`@option push::Bool` (including `Bool` type aliases), it defaults to `false`
+unless specified, the positive spelling also accepts an attached Boolean value
+(`--push=true`, `--push=false`, `--push=1`, `--push=0`), `--push` never
+consumes the next argument, and `--no-push` does not take a value.
+Space-separated Boolean values such as `--push false` are not accepted on
+switches; use `--push=false` or `--no-push` instead. `--push --no-push` and
 `--no-push --push` fail with `option --push and --no-push conflict`,
 `--push --push=false` fails with `conflicting values for option --push`, and
 repeating the same effective value (such as `--push --push` or
@@ -96,10 +99,10 @@ alias. Continue in the same REPL:
     @option output::String = "-" short = 'o'
 
     "Print progress."
-    @flag verbose::Bool short = 'v'
+    @option verbose::Bool short = 'v'
 
     "Suppress warnings."
-    @flag quiet::Bool short = 'q'
+    @option quiet::Bool short = 'q'
 end
 
 cmd = Arguably.parse(Fetch, ["-vqo", "out.txt", "data.csv"])

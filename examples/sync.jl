@@ -7,7 +7,7 @@ using Arguably
     "Maximum number of retries."
     @option retries::Int = 3 short = 'r'
     "Enable push mode."
-    @flag push::Bool = false short = 'p'
+    @option push::Bool = false short = 'p'
 end
 
 "Show the checkout path."

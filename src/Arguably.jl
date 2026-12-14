@@ -1,6 +1,6 @@
 module Arguably
 
-export @command, @subcommands, @positional, @option, @flag
+export @command, @subcommands, @positional, @option
 public CLIError, ColorTheme, HelpRequested, choices, completion, completion_hint, help, main, parse, parse_value
 
 include("schema.jl")

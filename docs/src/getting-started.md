@@ -16,7 +16,7 @@ using Arguably
     @option times::Int = 1
 
     "Print the greeting in uppercase."
-    @flag loud::Bool = false
+    @option loud::Bool = false
 end
 
 function greet(cmd::Greet)
@@ -86,11 +86,11 @@ for the generated type.
 
 Use a plain `function ... end` definition with named, explicitly typed
 parameters. Positional parameters may have defaults or use `Union{Nothing, T}`,
-and optional positionals must follow required ones. Keywords become options, and
-keywords typed as `Bool` become flags. CLI defaults follow the struct rules, so
-a flag without a default is false, a vector option without a default starts
-empty, and a `Union{Nothing, T}` parameter without a default defaults to
-`nothing`. Other parameters without defaults are required. Defaults are
+and optional positionals must follow required ones. Keywords become options, and exact
+`Bool` keywords become Boolean switches, matching `@option name::Bool`. CLI
+defaults follow the struct rules, so a Boolean switch without a default is
+`false`, a vector option without a default starts empty, and a `Union{Nothing, T}`
+parameter without a default defaults to `nothing`. Other parameters without defaults are required. Defaults are
 evaluated when parsing an omitted argument and must be independent of the other
 parameters.
 

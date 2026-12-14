@@ -14,8 +14,8 @@ Arguably.choices(::Type{CompletionSpecial}) = ("has space", "dollar\$literal", "
     @option destination::String short = 'd'
     @option special::CompletionSpecial
     @option formats::Vector{CompletionFormat}
-    @flag verbose::Bool short = 'v'
-    @flag quiet::Bool short = 'q'
+    @option verbose::Bool short = 'v'
+    @option quiet::Bool short = 'q'
 end
 
 Arguably.completion_hint(::Type{CompleteExport}, ::Val{:source}) = :file
@@ -25,7 +25,7 @@ Arguably.completion_hint(::Type{CompleteExport}, ::Val{:kind}) = :file # choices
 @command struct CompleteFormats
     @positional output::String
     @positional formats::Vector{CompletionFormat}
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 @command struct CompleteDirectories

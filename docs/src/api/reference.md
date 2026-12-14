@@ -10,7 +10,6 @@ CurrentModule = Arguably
 @command
 @positional
 @option
-@flag
 @subcommands
 ```
 

@@ -35,7 +35,7 @@ using Arguably
     @option retries::Int = 3
 
     "Enable push mode."
-    @flag push::Bool = false
+    @option push::Bool = false
 end
 
 "Show the checkout path."
@@ -65,8 +65,13 @@ part of the API.
 - Use `@positional` for required positional arguments in declaration order.
 - Use `@option` for `--long-name value` or `--long-name=value`. An option with no
   default is required. Field underscores become hyphens.
-- Use `@flag` for Boolean switches; `--no-name` explicitly disables one.
-- Use `--` to stop option recognition. Add `short='x'` after `@option` or `@flag`
+- `@option name::Bool` (including `Bool` type aliases) defines a Boolean switch
+  defaulting to `false` unless specified: pass `--name` to enable, `--no-name`
+  to disable, or `--name=true`/`--name=false`/`--name=1`/`--name=0`. Space-separated
+  Boolean values (such as `--name false`) are not accepted on switches; use
+  `--name=false` or `--no-name`. `Union{Nothing, Bool}`, `Vector{Bool}`, and
+  positional `Bool` arguments still take explicit values.
+- Use `--` to stop option recognition. Add `short='x'` after `@option`
   for a one-letter alias (`-h` is reserved for help).
 - Use `@subcommands Group Cmd1 Cmd2 ...` to group independent `@command` structs
   behind one nominal type in help order. Subcommand names default to kebab-case
@@ -92,7 +97,7 @@ part of the API.
 
 You can also put `@command` on a typed function. Its docstring supplies the
 help summary. Positional parameters become required arguments, keywords
-become options, and `Bool` keywords become flags.
+become options, and `Bool` keywords become Boolean switches.
 
 ```julia
 using Arguably

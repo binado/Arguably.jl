@@ -46,7 +46,7 @@ function _check_group_name(mod::Module, name::Symbol)
     throw(ArgumentError("$name is already defined; @subcommands needs a new name for the group"))
 end
 
-const _FIELD_MARKERS = (positional = Symbol("@positional"), option = Symbol("@option"), flag = Symbol("@flag"))
+const _FIELD_MARKERS = (positional = Symbol("@positional"), option = Symbol("@option"))
 
 # `@command` reads the field markers from the unexpanded struct body, so these
 # macros only run when a marker is used on its own. They exist so that the markers
@@ -79,40 +79,33 @@ the field type is `Union{Nothing, T}` (which defaults to `nothing`); the default
 expression is evaluated on each parse where the option is absent. Giving the
 option more than once is an error; the last value does not win.
 
-The exception is an option whose type is an `AbstractVector{T}`, which may be
-repeated: each `--name value` parses `value` as `T` and appends it, replacing the
-default. Without an explicit default, it defaults to an empty vector.
+When the resolved field type is exact `Bool` (including aliases such as
+`const Switch = Bool`), `@option` defines a Boolean switch set with `--name`
+and cleared with `--no-name`, defaulting to `false` unless specified. The
+positive spelling also accepts an attached Boolean value (`--name=true`,
+`--name=false`, `--name=1`, `--name=0`), while `--name` never consumes the
+following argument and `--no-name` does not take a value. Passing a
+space-separated Boolean value (`--name false`) is not accepted on switches;
+use `--name=false` or `--no-name` instead. Giving opposite values is reported
+as a conflict, and repeating the same effective value is reported as given
+twice.
 
-A trailing `short='n'` also accepts `-n value` and `-nvalue`. The alias must be an
-ASCII letter other than `h`, and unique within the command.
+Options typed as `Union{Nothing, Bool}`, `Vector{Bool}`, or positional
+`Bool` arguments are not switches and still take explicit values.
+
+The exception to single-occurrence rules is an option whose type is an
+`AbstractVector{T}`, which may be repeated: each `--name value` parses
+`value` as `T` and appends it, replacing the default. Without an explicit
+default, it defaults to an empty vector.
+
+A trailing `short='n'` also accepts `-n value` and `-nvalue` (or sets a Boolean
+switch with `-n`; there is no short form that clears a switch). Short switches
+can be bundled, as in `-nq`, and the last letter of a bundle may be an option
+that takes a value. The alias must be an ASCII letter other than `h`, and unique
+within the command.
 """
 macro option(args...)
     return _misplaced_marker("@option")
-end
-
-"""
-    @flag name::Bool
-    @flag name::Bool = default
-    @flag name::Bool = default short='n'
-
-Mark a Boolean switch inside an [`@command`](@ref) struct, set with `--name` and
-cleared with `--no-name`. The default is `false` unless specified. The positive
-spelling also accepts an attached Boolean value (`--name=true`, `--name=false`,
-`--name=1`, `--name=0`), while `--name` never consumes the following argument and
-`--no-name` does not take a value.
-
-Each flag may be given at most once. Giving opposite values (such as `--name` with
-`--no-name`, or `--name --name=false`) is reported as a conflict, and repeating the
-same effective value is reported as given twice. Arguably deliberately does not
-let the last occurrence win.
-
-A trailing `short='n'` also sets the flag with `-n`; there is no short form that
-clears it. Short flags can be bundled, as in `-nq`, and the last letter of a bundle
-may be an option that takes a value. The alias must be an ASCII letter other than
-`h`, and unique within the command.
-"""
-macro flag(args...)
-    return _misplaced_marker("@flag")
 end
 
 # Accept `@option` as well as the qualified `Arguably.@option`.
@@ -156,18 +149,17 @@ end
 
 Declare a command whose fields are marked with one of the following:
 - [`@positional`](@ref): positional argument (in declaration order; required unless a default is given or the type is `Union{Nothing, T}`);
-- [`@option`](@ref): named value (required unless a default is supplied or the type is `Union{Nothing, T}`);
-- [`@flag`](@ref): Boolean switch with a default of false unless specified.
+- [`@option`](@ref): named option (required unless a default is supplied or the type is `Union{Nothing, T}`; exact `Bool` fields become Boolean switches defaulting to `false`).
 
-A string immediately above a declaration becomes its CLI help text. Options and
-flags accept a trailing `short='x'` setting for a one-letter alias.
+A string immediately above a declaration becomes its CLI help text. Options
+accept a trailing `short='x'` setting for a one-letter alias.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
 `Arguably.main(sync_files, SyncFiles, args)`. All parameters need explicit types.
 Positional parameters may have defaults or use `Union{Nothing, T}`; optional
-positionals must follow required ones. Keywords become options, except that
-`Bool` keywords become flags. Defaults follow the struct rules and cannot depend
+positionals must follow required ones. Keywords become options, and exact `Bool`
+keywords become Boolean switches. Defaults follow the struct rules and cannot depend
 on other arguments. Use the struct form for field descriptions and short aliases.
 """
 macro command(definition)
@@ -209,7 +201,7 @@ function _function_command(definition, source)
             end
         end
     end
-    command = _struct_command(Expr(:struct, false, name, fields), :_function_schema)
+    command = _struct_command(Expr(:struct, false, name, fields))
     return quote
         $command
         Base.@__doc__ $(esc(definition))
@@ -217,27 +209,12 @@ function _function_command(definition, source)
     end
 end
 
-# Only function keywords infer flags. Wait for fieldtype to resolve aliases and
-# qualified names, then check the extra spelling introduced by each flag.
-function _function_schema(T, specs)
-    resolved = map(specs) do spec
-        spec isa OptionSpec && spec.type === Bool || return spec
-        default = something(spec.default, () -> false)
-        flag = FlagSpec(spec.field, spec.description, default, spec.short)
-        any(other -> other isa OptionSpec && other.long == flag.negated, specs) &&
-            throw(ArgumentError("duplicate or reserved option $(flag.negated)"))
-        return flag
-    end
-    return CommandSchema(T, resolved)
-end
-
-function _struct_command(definition, schema_ctor = :CommandSchema)
+function _struct_command(definition)
     _, name, body = definition.args
     name isa Symbol || throw(ArgumentError("@command requires a non-parametric struct"))
     fields = Expr(:block)
     specs = Expr(:tuple)
     names = Set{Symbol}()
-    option_names = Set(["--help", "-h"])
     description = ""
     field_idx = 0
     for item in body.args
@@ -256,7 +233,7 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
         end
 
         item isa Expr && item.head === :macrocall && length(item.args) >= 3 ||
-            throw(ArgumentError("use @positional, @option or @flag for each field"))
+            throw(ArgumentError("use @positional or @option for each field"))
         marker, _, declaration, settings... = item.args
         kind = findfirst(==(_marker_name(marker)), _FIELD_MARKERS)
         isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
@@ -266,23 +243,13 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
             field.args[1] isa Symbol || throw(ArgumentError("command fields need an explicit type"))
-        field_name, field_type = field.args
+        field_name, _ = field.args
         field_name in names && throw(ArgumentError("duplicate field: $field_name"))
         push!(names, field_name)
-        kind === :flag && field_type !== :Bool && field_type !== GlobalRef(Core, :Bool) &&
-            throw(ArgumentError("@flag requires a Bool field"))
         if kind !== :positional
             spelling = _kebab_field(field_name)
             occursin(_NAME_PATTERN, spelling) ||
                 throw(ArgumentError("invalid option name: $field_name"))
-            spellings = kind === :flag ?
-                (_option_name(field_name), _negated_option_name(field_name)) :
-                (_option_name(field_name),)
-            isnothing(short) || (spellings = (spellings..., "-$short"))
-            for option in spellings
-                option in option_names && throw(ArgumentError("duplicate or reserved option $option"))
-                push!(option_names, option)
-            end
         end
 
         field_idx += 1
@@ -293,9 +260,6 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_implicit_positional_default))($type_expr))
             :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default))
-        elseif kind === :flag
-            default = has_default ? :(() -> $(declaration.args[2])) : :(() -> false)
-            :($(GlobalRef(@__MODULE__, :FlagSpec))($(QuoteNode(field_name)), $description, $default, $short))
         else
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
@@ -307,7 +271,7 @@ function _struct_command(definition, schema_ctor = :CommandSchema)
     end
     isempty(description) || throw(ArgumentError("unused field description"))
     new_struct = Expr(:struct, definition.args[1], name, fields)
-    command_schema_ctor = GlobalRef(@__MODULE__, schema_ctor)
+    command_schema_ctor = GlobalRef(@__MODULE__, :CommandSchema)
     schema_fn = GlobalRef(@__MODULE__, :_schema)
     is_command_fn = GlobalRef(@__MODULE__, :_is_command)
     schema_sym = gensym(:command_schema)
