@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Declaration-first field attributes on `@positional` and `@option`:
+  - `short` (inferred from the field name) and `short='x'` on `@option`.
+  - `long="custom-name"` and `aliases=("alias1", "alias2")` on `@option`.
+  - `required` on `AbstractVector{T}` positionals and options to require at least one value.
+  - `delimiter=','` (any `Char`) on `AbstractVector{T}` options to split each supplied value into elements.
+  - `parser=f` and `validate=pred` for field-level conversion and validation.
+  - `value_name="NAME"` to customize help placeholders, and `hidden` on `@option` to omit options and switches from help and shell completion suggestions.
+  - `hint=:file`, `hint=:directory`, and `hint=:none` on `@positional` and `@option` for static shell completion hints.
+- Attached Boolean values on switches (`--flag=true`, `--flag=false`, `--flag=1`, `--flag=0`).
+- Positional defaults (`@positional name::Type = default`) in both struct and function commands.
+
+### Changed
+
+- **Breaking:** Removed `@flag`. Declare Boolean switches with `@option name::Bool` (including `Bool` type aliases), which defaults to `false` unless a default is given.
+  - Before: `@flag verbose::Bool`
+  - After: `@option verbose::Bool`
+- **Breaking:** Space-separated explicit `Bool` values (such as `--verbose false`) are no longer accepted on Boolean switches; pass `--verbose=false` or `--no-verbose` instead. (`Union{Nothing, Bool}`, `Vector{Bool}`, and positional `Bool` arguments still take explicit values.)
+  - Before: `my-cli --verbose false`
+  - After: `my-cli --verbose=false` or `my-cli --no-verbose`
+- **Breaking:** `Union{Nothing, T}` positionals and options without an explicit default now default to `nothing` instead of being required.
+  - Before: `@positional dest::Union{Nothing, String}` required an argument.
+  - After: `@positional dest::Union{Nothing, String}` is optional and defaults to `nothing`.
+- **Breaking:** Final `AbstractVector{T}` positionals without an explicit default now default to an empty vector (zero-or-more) instead of requiring at least one value. Add bare `required` to keep one-or-more semantics.
+  - Before: `@positional files::Vector{String}` required at least one file.
+  - After: `@positional files::Vector{String} required`
+
 ## [0.3.0] - 2026-12-13
 
 ### Added

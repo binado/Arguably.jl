@@ -62,17 +62,25 @@ The string above a `@command` struct or `@subcommands` group is its summary;
 strings above marked fields are their descriptions. Ordinary comments are not
 part of the API.
 
-- Use `@positional` for required positional arguments in declaration order.
+- Use `@positional` for positional arguments in declaration order. Positionals are
+  required unless a default is given, the type is `Union{Nothing, T}` (defaults
+  to `nothing`), or the type is `AbstractVector{T}` (defaults to empty; add
+  bare `required` for one-or-more).
 - Use `@option` for `--long-name value` or `--long-name=value`. An option with no
-  default is required. Field underscores become hyphens.
+  default is required unless it is `Bool`, `Union{Nothing, T}`, or
+  `AbstractVector{T}` (add `required` on vectors to require at least one value,
+  and `delimiter=','` to split delimited values). Field underscores become hyphens.
 - `@option name::Bool` (including `Bool` type aliases) defines a Boolean switch
   defaulting to `false` unless specified: pass `--name` to enable, `--no-name`
   to disable, or `--name=true`/`--name=false`/`--name=1`/`--name=0`. Space-separated
   Boolean values (such as `--name false`) are not accepted on switches; use
   `--name=false` or `--no-name`. `Union{Nothing, Bool}`, `Vector{Bool}`, and
   positional `Bool` arguments still take explicit values.
-- Use `--` to stop option recognition. Add `short='x'` after `@option`
-  for a one-letter alias (`-h` is reserved for help).
+- Use `--` to stop option recognition. Add `short` or `short='x'` after `@option`
+  for a one-letter alias (`-h` is reserved for help), `long="custom"` to override
+  the canonical long spelling, and `aliases=("a", "b")` for extra long aliases.
+- Customize fields with trailing `parser=f`, `validate=pred`, `value_name="NAME"`,
+  `hint=:file` / `:directory` / `:none`, and `hidden` (on `@option`).
 - Use `@subcommands Group Cmd1 Cmd2 ...` to group independent `@command` structs
   behind one nominal type in help order. Subcommand names default to kebab-case
   from each type name; pass `"alias" => Cmd` to override one. The group only
@@ -113,6 +121,49 @@ Arguably.main(greet, Greet, ["Ada", "--loud"])
 The macro generates the command type `Greet` and keeps `greet("Ada")` callable.
 See the [getting started guide](docs/src/getting-started.md#declare-a-command-from-a-function)
 for defaults and supported signatures.
+
+### Migration guide
+
+When upgrading from Arguably `0.3.0`:
+
+1. **Replace `@flag` with `@option ...::Bool`:**
+
+   ```julia
+   # Before
+   @flag verbose::Bool
+
+   # After
+   @option verbose::Bool
+   ```
+
+2. **Pass explicit switch values with `=` or `--no-...`:**
+
+   ```sh
+   # Before
+   my-cli --verbose false
+
+   # After
+   my-cli --verbose=false
+   my-cli --no-verbose
+   ```
+
+3. **Nullable `Union{Nothing, T}` fields default to `nothing`:**
+
+   ```julia
+   # Before: required an argument unless `= nothing` was written
+   # After: optional by default, defaulting to `nothing`
+   @positional destination::Union{Nothing, String}
+   ```
+
+4. **Add `required` to one-or-more positional vectors:**
+
+   ```julia
+   # Before
+   @positional sources::Vector{String}
+
+   # After (zero-or-more is now the default)
+   @positional sources::Vector{String} required
+   ```
 
 ## Development
 
