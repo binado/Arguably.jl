@@ -3,23 +3,32 @@ struct _HelpTarget{S <: CLISchema}
     program::String
 end
 
-function _convert_argument(T, text, label)
+function _convert_argument(T, text, label, parser = nothing)
     try
-        return parse_value(T, text)
+        return isnothing(parser) ? parse_value(T, text) : parser(text)
     catch err
         # A `MethodError` is not caught: it signals a missing converter or a bug in
-        # a `parse_value` method, which should not be reported as bad user input.
+        # a `parse_value` or `parser` method, which should not be reported as bad user input.
         err isa Union{ArgumentError, DomainError, InexactError, OverflowError} || rethrow()
-        accepted = choices(T)
+        accepted = isnothing(parser) ? choices(T) : ()
         expected = isempty(accepted) ? string(_value_type(T)) : "one of: " * _format_choices(accepted)
         throw(CLIError("invalid value $(repr(text)) for $label (expected $expected)"))
     end
 end
 
+function _convert_field_value(spec, T, text, label)
+    value = _convert_argument(T, text, label, spec.parser)
+    if !isnothing(spec.validate)
+        ok = spec.validate(value)::Bool
+        ok || throw(CLIError("invalid value $(repr(text)) for $label"))
+    end
+    return value
+end
+
 function _push_argument!(values, idx, spec, text, label)
     element_type = eltype(spec.type)
     isassigned(values, idx) || (values[idx] = element_type[])
-    push!(values[idx], _convert_argument(element_type, text, label))
+    push!(values[idx], _convert_field_value(spec, element_type, text, label))
     return nothing
 end
 
@@ -165,7 +174,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
                 if repeated
                     _push_argument!(values, idx, spec, value, name)
                 else
-                    values[idx] = _convert_argument(spec.type, value, name)
+                    values[idx] = _convert_field_value(spec, spec.type, value, name)
                 end
             end
         elseif kind === :unknown_short
@@ -177,7 +186,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
             if _is_repeated(spec)
                 _push_argument!(values, idx, spec, arg, _label(spec))
             else
-                values[idx] = _convert_argument(spec.type, arg, _label(spec))
+                values[idx] = _convert_field_value(spec, spec.type, arg, _label(spec))
                 next_positional += 1
             end
         end

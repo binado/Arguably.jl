@@ -808,4 +808,112 @@ end
     end
 end
 
+struct HexIntParser
+    calls::Ref{Int}
+end
+function (p::HexIntParser)(text::AbstractString)
+    p.calls[] += 1
+    startswith(text, "0x") || throw(ArgumentError("expected 0x prefix"))
+    return parse(Int, text[3:end]; base = 16)
+end
+
+struct RangeValidator
+    lo::Int
+    hi::Int
+    calls::Ref{Int}
+end
+function (v::RangeValidator)(x::Int)
+    v.calls[] += 1
+    return v.lo <= x <= v.hi
+end
+
+const PARSER_CALLS = Ref(0)
+const VALIDATOR_CALLS = Ref(0)
+const CALLABLE_PARSER = HexIntParser(PARSER_CALLS)
+const CALLABLE_VALIDATOR = RangeValidator(10, 20, VALIDATOR_CALLS)
+
+function _parse_millis(text::AbstractString)
+    endswith(text, "ms") || throw(Arguably.CLIError("expected milliseconds ending in ms"))
+    return Base.parse(Int, chop(text; tail = 2))
+end
+
+@command struct FieldHooks
+    @positional id::Int parser = CALLABLE_PARSER validate = CALLABLE_VALIDATOR
+    @positional extras::Vector{Int} = Int[] parser = s -> parse(Int, s) * 2 validate = iseven
+    @option port::Int = 0 validate = in(1:65535)
+    @option timeout::Int = -1 parser = _parse_millis validate = >(0)
+    @option tags::Vector{Int} parser = s -> parse(Int, s) + 1 validate = >(0)
+    @option maybe_limit::Union{Nothing, Int} parser = (s -> (PARSER_CALLS[] += 1; parse(Int, s))) validate = (x -> (VALIDATOR_CALLS[] += 1; x > 0))
+end
+
+@command struct HookErrors
+    @positional bad_method::Int parser = s -> s == "bad" ? uppercase(12345) : parse(Int, s)
+    @option bad_validate::Int = 1 validate = x -> x
+    @option domain_err::Int = 1 parser = s -> Int(sqrt(parse(Int, s)))
+end
+
+@command struct OddPositionalVector
+    @positional nums::Vector{Int} validate = isodd
+end
+
+@testset "Field parsers and validators" begin
+    @test !(CALLABLE_PARSER isa Function)
+    @test !(CALLABLE_VALIDATOR isa Function)
+
+    # Defaults and omitted Union{Nothing, T} never invoke parser or validate.
+    PARSER_CALLS[] = 0
+    VALIDATOR_CALLS[] = 0
+    parsed = Arguably.parse(FieldHooks, ["0x0a"])
+    @test parsed.id == 10
+    @test isempty(parsed.extras)
+    @test parsed.port == 0 # default bypasses validate = in(1:65535)
+    @test parsed.timeout == -1 # default bypasses parser and validate = >(0)
+    @test isempty(parsed.tags)
+    @test isnothing(parsed.maybe_limit)
+    @test PARSER_CALLS[] == 1
+    @test VALIDATOR_CALLS[] == 1
+
+    # Distinct parser/validate on same-type fields, vector options/positionals, and nullable supplied.
+    PARSER_CALLS[] = 0
+    VALIDATOR_CALLS[] = 0
+    parsed = Arguably.parse(
+        FieldHooks,
+        ["0x14", "3", "4", "--port", "65535", "--timeout=250ms", "--tags", "0", "--tags=5", "--maybe-limit", "7"],
+    )
+    @test parsed.id == 20
+    @test parsed.extras == [6, 8]
+    @test parsed.port == 65535
+    @test parsed.timeout == 250
+    @test parsed.tags == [1, 6]
+    @test parsed.maybe_limit == 7
+    @test PARSER_CALLS[] == 2
+    @test VALIDATOR_CALLS[] == 2
+
+    # Validation failures produce field-specific CLIError.
+    err = try
+        Arguably.parse(FieldHooks, ["0x09"]; program = "srv")
+    catch e
+        e
+    end
+    @test err isa Arguably.CLIError
+    @test err.message == "invalid value \"0x09\" for id"
+    @test err.program == "srv"
+
+    @test_throws Arguably.CLIError("invalid value \"0\" for --port", "srv") Arguably.parse(FieldHooks, ["0x0a", "--port", "0"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"65536\" for --port", "srv") Arguably.parse(FieldHooks, ["0x0a", "--port", "65536"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"-5ms\" for --timeout", "srv") Arguably.parse(FieldHooks, ["0x0a", "--timeout", "-5ms"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"-1\" for --tags", "srv") Arguably.parse(FieldHooks, ["0x0a", "--tags", "1", "--tags", "-1"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"0\" for --maybe-limit", "srv") Arguably.parse(FieldHooks, ["0x0a", "--maybe-limit", "0"]; program = "srv")
+
+    # Vector positional validation failure.
+    @test_throws Arguably.CLIError("invalid value \"4\" for nums", "odd-positional-vector") Arguably.parse(OddPositionalVector, ["1", "4"])
+
+    # Conversion error boundary: ArgumentError / DomainError -> CLIError, CLIError preserved, MethodError / TypeError surface.
+    @test_throws Arguably.CLIError("invalid value \"10\" for id (expected Int64)", "srv") Arguably.parse(FieldHooks, ["10"]; program = "srv")
+    @test_throws Arguably.CLIError("expected milliseconds ending in ms", "srv") Arguably.parse(FieldHooks, ["0x0a", "--timeout", "250"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"-1\" for --domain-err (expected Int64)", "srv") Arguably.parse(HookErrors, ["1", "--domain-err", "-1"]; program = "srv")
+    @test_throws MethodError Arguably.parse(HookErrors, ["bad"])
+    @test_throws TypeError Arguably.parse(HookErrors, ["1", "--bad-validate", "2"])
+end
+
 end

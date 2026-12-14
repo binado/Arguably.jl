@@ -248,6 +248,65 @@ end
     @test group_schema isa Arguably.GroupSchema
     @test group_schema.type === CatalogTool
     @test_throws ArgumentError Arguably.command_spec(CatalogTool)
+
+    pos_default = Arguably.PositionalSpec(:x, Int, "desc")
+    @test isnothing(pos_default.parser) && isnothing(pos_default.validate)
+    opt_default = Arguably.OptionSpec(:x, Int, "desc", nothing, 'x')
+    @test isnothing(opt_default.parser) && isnothing(opt_default.validate)
+end
+
+@testset "Field parser and validator declarations" begin
+    function declaration_error(fields)
+        code = "using Arguably; @command struct BadHooks\n$fields\nend"
+        return try
+            Core.eval(Module(), Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+
+    for (fields, expected) in (
+            ("@option a::Bool parser=identity", ArgumentError("Boolean switches cannot have a custom parser")),
+            ("@option a::Bool parser", ArgumentError("parser requires a value such as parser=f")),
+            ("@option a::Bool validate=identity", ArgumentError("Boolean switches cannot have a validation predicate")),
+            ("@option a::Bool validate", ArgumentError("validate requires a value such as validate=f")),
+            ("@option a::Int parser", ArgumentError("parser requires a value such as parser=f")),
+            ("@positional a::Int parser", ArgumentError("parser requires a value such as parser=f")),
+            ("@option a::Int validate", ArgumentError("validate requires a value such as validate=f")),
+            ("@positional a::Int validate", ArgumentError("validate requires a value such as validate=f")),
+            ("@option a::Int parser=identity parser=identity", ArgumentError("parser given twice")),
+            ("@positional a::Int parser=identity parser=identity", ArgumentError("parser given twice")),
+            ("@option a::Int parser=nothing parser=nothing", ArgumentError("parser given twice")),
+            ("@option a::Int validate=isodd validate=iseven", ArgumentError("validate given twice")),
+            ("@positional a::Int validate=isodd validate=iseven", ArgumentError("validate given twice")),
+            ("@option a::Int validate=nothing validate=nothing", ArgumentError("validate given twice")),
+            ("@option a::Int short='a' parser=identity validate=isodd", nothing),
+            ("@option(a::Int, short='a', parser=identity, validate=isodd)", nothing),
+            ("@positional a::Int parser=identity validate=isodd", nothing),
+            ("@positional(a::Int, parser=identity, validate=isodd)", nothing),
+        )
+        @test declaration_error(fields) == expected
+    end
+
+    # Raw expressions resolve in the caller's module.
+    caller = Module()
+    Core.eval(caller, :(using Arguably))
+    Core.eval(
+        caller,
+        quote
+            struct LocalParser end
+            (::LocalParser)(s) = parse(Int, s) + 1
+            local_ok(x) = x > 0
+            @command struct LocalHooks
+                @positional p::Int parser = LocalParser() validate = local_ok
+                @option o::Int = 10 short = 'o' parser = LocalParser() validate = local_ok
+            end
+        end,
+    )
+    parsed = Arguably.parse(caller.LocalHooks, ["4", "-o", "9"])
+    @test parsed.p == 5
+    @test parsed.o == 10
 end
 
 const Switch = Bool

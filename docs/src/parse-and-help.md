@@ -234,6 +234,34 @@ invalid value. A field type with neither a `parse_value` nor a `Base.parse`
 method raises a `MethodError` instead, as does a `MethodError` inside your
 converter, because both are mistakes in the program rather than in its input.
 
+## Customize parsing and validation per field
+
+Add `parser=f` or `validate=pred` after a `@positional` or `@option` field
+declaration when a single field needs its own conversion or range check without
+defining a new type. Neither attribute is accepted on `Bool` switches.
+
+```@example parse
+@command struct ServerConfig
+    "Port to listen on."
+    @option port::Int = 8080 short = 'p' validate = in(1:65535)
+
+    "Timeout in milliseconds."
+    @option timeout_ms::Int = 1000 parser = s -> parse(Int, chopsuffix(s, "ms")) validate = >(0)
+end
+
+cfg = Arguably.parse(ServerConfig, ["--port", "9000", "--timeout-ms=250ms"])
+println((cfg.port, cfg.timeout_ms))
+```
+
+`parser` replaces [`Arguably.parse_value`](@ref) for that field (or for each
+element of a `Vector` field) and follows the same error boundary: `ArgumentError`,
+`DomainError`, `InexactError`, `OverflowError`, and `Arguably.CLIError` are
+reported as invalid input, while a `MethodError` surfaces as a programming error.
+`validate` receives the converted value, must return a `Bool`, and throws a
+field-specific `Arguably.CLIError` when it returns `false`. Both hooks run only
+when an argument is supplied; defaults, omitted `Union{Nothing, T}` fields,
+`Arguably.help`, and `Arguably.completion` never call them.
+
 ## Terminal styling
 
 Use `Arguably.main(run, Sync; color=:auto)` to style help on stdout and usage

@@ -58,6 +58,7 @@ _misplaced_marker(marker) =
     @positional name::Type
     @positional name::Type = default
     @positional name::AbstractVector{T} required
+    @positional name::Type parser=f validate=pred
 
 Mark a positional argument inside an [`@command`](@ref) struct. Positionals are
 read in declaration order and are required unless a default is given, the field
@@ -66,6 +67,12 @@ type is `Union{Nothing, T}` (which defaults to `nothing`), or the field type is
 must follow all required positionals. The last positional may have type
 `AbstractVector{T}` to collect zero or more values parsed as `T`; add `required`
 to require at least one value.
+
+Trailing `parser=f` overrides [`Arguably.parse_value`](@ref) for this field
+(or for each element of a vector field), calling `f(text)` when an argument is
+supplied. Trailing `validate=pred` calls `pred(value)::Bool` after conversion
+and rejects `false` as an invalid value. Neither hook runs on defaults, help,
+or completion.
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
@@ -78,6 +85,7 @@ end
     @option name::Type = default short='n'
     @option name::Type = default long="custom-name"
     @option name::AbstractVector{T} required
+    @option name::Type = default parser=f validate=pred
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens by default; pass `long="custom-name"` to override the
@@ -115,6 +123,12 @@ must be an ASCII letter other than `h`, and unique within the command.
 
 A trailing `long="custom-name"` overrides the derived `--name` spelling (and
 `--no-custom-name` for Boolean switches) without changing the Julia field name.
+
+Trailing `parser=f` overrides [`Arguably.parse_value`](@ref) for this field
+(or for each element of a vector field), calling `f(text)` when an argument is
+supplied. Trailing `validate=pred` calls `pred(value)::Bool` after conversion
+and rejects `false` as an invalid value. Neither hook runs on defaults, help,
+or completion.
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -141,6 +155,10 @@ function _field_attributes(kind, settings)
     infer_short = false
     long = nothing
     required = false
+    parser = nothing
+    has_parser = false
+    validate = nothing
+    has_validate = false
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
         if name === :short
@@ -164,11 +182,21 @@ function _field_attributes(kind, settings)
             has_value && throw(ArgumentError("required does not take a value"))
             required && throw(ArgumentError("required given twice"))
             required = true
+        elseif name === :parser
+            has_value || throw(ArgumentError("parser requires a value such as parser=f"))
+            has_parser && throw(ArgumentError("parser given twice"))
+            parser = value
+            has_parser = true
+        elseif name === :validate
+            has_value || throw(ArgumentError("validate requires a value such as validate=f"))
+            has_validate && throw(ArgumentError("validate given twice"))
+            validate = value
+            has_validate = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short, infer_short, long, required)
+    return (; short, infer_short, long, required, parser, validate)
 end
 
 """
@@ -182,7 +210,8 @@ Declare a command whose fields are marked with one of the following:
 A string immediately above a declaration becomes its CLI help text. Options
 accept trailing `short` or `short='x'` settings for a one-letter alias,
 `long="name"` to override the long option name, and `required` on vector fields
-to require at least one value.
+to require at least one value. Positionals and options also accept trailing
+`parser=f` and `validate=pred` settings.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
@@ -269,6 +298,8 @@ function _struct_command(definition)
         isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
         attrs = _field_attributes(kind, settings)
         short = attrs.short
+        parser = attrs.parser
+        validate = attrs.validate
         has_default = declaration isa Expr && declaration.head === :(=)
         attrs.required && has_default &&
             throw(ArgumentError("required cannot be combined with a default value"))
@@ -299,12 +330,12 @@ function _struct_command(definition)
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default))
+            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate))
         else
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate))
         end
         push!(specs.args, spec_expr)
         description = ""
