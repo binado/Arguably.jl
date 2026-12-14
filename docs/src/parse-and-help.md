@@ -345,3 +345,46 @@ theme = Arguably.ColorTheme(highlight = :magenta, error = :yellow)
 Arguably.main(run, Sync; theme)
 Arguably.help(stdout, Sync; theme)
 ```
+
+## Migration guide
+
+When upgrading from Arguably `0.3.0`:
+
+1. **Replace `@flag` with `@option ...::Bool`:**
+
+   ```julia
+   # Before
+   @flag verbose::Bool
+
+   # After
+   @option verbose::Bool
+   ```
+
+2. **Pass explicit switch values with `=` or `--no-...`:**
+
+   ```sh
+   # Before
+   my-cli --verbose false
+
+   # After
+   my-cli --verbose=false
+   my-cli --no-verbose
+   ```
+
+3. **Nullable `Union{Nothing, T}` fields default to `nothing`:**
+
+   ```julia
+   # Before: required an argument unless `= nothing` was written
+   # After: optional by default, defaulting to `nothing`
+   @positional destination::Union{Nothing, String}
+   ```
+
+4. **Add `required` to one-or-more positional vectors:**
+
+   ```julia
+   # Before
+   @positional sources::Vector{String}
+
+   # After (zero-or-more is now the default)
+   @positional sources::Vector{String} required
+   ```
