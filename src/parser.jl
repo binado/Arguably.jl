@@ -61,13 +61,17 @@ end
 
 # Reject a second occurrence of an option slot. `name` is the spelling just read;
 # a flag set one way and then the other is a conflict rather than a repeat.
-function _throw_repeated(spec::FlagSpec, previous, flag_value, name)
-    previous != flag_value &&
-        throw(CLIError("option $(spec.long) and $(spec.negated) conflict"))
+function _throw_repeated(spec::FlagSpec, previous, previous_name, resolved, name)
+    if previous != resolved
+        if previous_name == spec.negated || name == spec.negated
+            throw(CLIError("option $(spec.long) and $(spec.negated) conflict"))
+        end
+        throw(CLIError("conflicting values for option $(spec.long)"))
+    end
     throw(CLIError("option $name was given twice"))
 end
 
-_throw_repeated(::OptionSpec, previous, flag_value, name) =
+_throw_repeated(::OptionSpec, name) =
     throw(CLIError("option $name was given twice"))
 
 # Rewrite a bundle of short options such as `-vo` or `-voFILE` into long spellings, so
@@ -114,6 +118,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
         spec isa FlagSpec && (options[spec.negated] = (idx, false))
     end
     values = Vector{Any}(undef, length(specs))
+    seen_names = Vector{String}(undef, length(specs))
     args = collect(argv)
     next_positional = 1
     stop_options = false
@@ -134,12 +139,20 @@ function _parse_schema(schema::CommandSchema, argv, program)
             idx, flag_value = get(options, name, (0, false))
             idx != 0 || throw(CLIError("unknown option $name"))
             spec = specs[idx]
-            repeated = _is_repeated(spec)
-            !repeated && isassigned(values, idx) && _throw_repeated(spec, values[idx], flag_value, name)
             if spec isa FlagSpec
-                length(pieces) == 1 || throw(CLIError("flag $name does not take a value"))
-                values[idx] = flag_value
+                resolved = if length(pieces) == 2
+                    flag_value || throw(CLIError("flag $name does not take a value"))
+                    _convert_argument(Bool, last(pieces), name)
+                else
+                    flag_value
+                end
+                isassigned(values, idx) &&
+                    _throw_repeated(spec, values[idx], seen_names[idx], resolved, name)
+                values[idx] = resolved
+                seen_names[idx] = name
             else
+                repeated = _is_repeated(spec)
+                !repeated && isassigned(values, idx) && _throw_repeated(spec, name)
                 value = if length(pieces) == 2
                     last(pieces)
                 else

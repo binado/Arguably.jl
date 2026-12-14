@@ -298,7 +298,7 @@ end
     @test_throws Arguably.HelpRequested Arguably.parse(Inspect, ["--help"])
     for argv in (
             ["--unknown"], ["--retries", "--verbose"], ["--retries=wat", "a", "1"],
-            ["--verbose", "--verbose", "a", "1"], ["--verbose=false", "a", "1"], ["a", "1", "extra"],
+            ["--verbose", "--verbose", "a", "1"], ["--no-verbose=false", "a", "1"], ["a", "1", "extra"],
         )
         @test_throws Arguably.CLIError Arguably.parse(Inspect, argv)
     end
@@ -307,11 +307,21 @@ end
 
 @testset "Repeated options" begin
     conflict = "option --verbose and --no-verbose conflict"
+    value_conflict = "conflicting values for option --verbose"
     for (argv, message) in (
             (["--verbose", "--no-verbose"], conflict),
             (["--no-verbose", "--verbose"], conflict),
+            (["--verbose=true", "--no-verbose"], conflict),
+            (["--no-verbose", "--verbose=true"], conflict),
+            (["--verbose", "--verbose=false"], value_conflict),
+            (["--verbose=true", "--verbose=false"], value_conflict),
+            (["--verbose=false", "--verbose"], value_conflict),
             (["--verbose", "--verbose"], "option --verbose was given twice"),
+            (["--verbose", "--verbose=true"], "option --verbose was given twice"),
             (["--no-verbose", "--no-verbose"], "option --no-verbose was given twice"),
+            (["--no-verbose", "--verbose=false"], "option --verbose was given twice"),
+            (["--verbose=false", "--verbose=0"], "option --verbose was given twice"),
+            (["--verbose=false", "--no-verbose"], "option --no-verbose was given twice"),
             (["--retries", "1", "--retries", "2"], "option --retries was given twice"),
             (["--retries=1", "--retries=2"], "option --retries was given twice"),
             (["--retries=1", "--retries", "2"], "option --retries was given twice"),
@@ -324,6 +334,58 @@ end
         @test err isa Arguably.CLIError
         @test err.message == message
     end
+end
+
+@command struct BoolOption
+    @option flag::Bool = false
+end
+
+@testset "Attached Boolean values on flags" begin
+    for (token, expected) in (
+            ("--verbose=true", true),
+            ("--verbose=false", false),
+            ("--verbose=1", true),
+            ("--verbose=0", false),
+        )
+        parsed = Arguably.parse(Inspect, [token, "a", "1"])
+        @test parsed.verbose === expected
+        @test parsed.catalog == "a" && parsed.scale == 1.0
+    end
+
+    @test !Arguably.parse(Defaults, ["--decorate=false"]).decorate
+    @test !Arguably.parse(Defaults, ["--decorate=0"]).decorate
+    @test Arguably.parse(Defaults, ["--decorate=true"]).decorate
+    @test Arguably.parse(Defaults, ["--decorate=1"]).decorate
+
+    # Positive flag never consumes the following positional token.
+    parsed = Arguably.parse(Inspect, ["--verbose", "false", "1"])
+    @test parsed.verbose
+    @test parsed.catalog == "false"
+    @test parsed.scale == 1.0
+
+    for (argv, message) in (
+            (["--verbose=", "a", "1"], "invalid value \"\" for --verbose (expected Bool)"),
+            (["--verbose=yes", "a", "1"], "invalid value \"yes\" for --verbose (expected Bool)"),
+            (["--no-verbose=false", "a", "1"], "flag --no-verbose does not take a value"),
+            (["--no-verbose=true", "a", "1"], "flag --no-verbose does not take a value"),
+            (["--no-verbose=", "a", "1"], "flag --no-verbose does not take a value"),
+        )
+        err = try
+            Arguably.parse(Inspect, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+
+    # Value-taking `@option x::Bool` remains unchanged.
+    @test Arguably.parse(BoolOption, String[]).flag === false
+    @test Arguably.parse(BoolOption, ["--flag=true"]).flag === true
+    @test Arguably.parse(BoolOption, ["--flag", "true"]).flag === true
+    @test Arguably.parse(BoolOption, ["--flag", "0"]).flag === false
+    @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--flag"])
+    @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--no-flag"])
 end
 
 @testset "Short aliases" begin
@@ -380,7 +442,9 @@ end
     conflict = "option --verbose and --no-verbose conflict"
     for (argv, message) in (
             (["-v", "-v", "src"], twice), (["-vv", "src"], twice), (["-v", "--verbose", "src"], twice),
-            (["--verbose", "-v", "src"], twice), (["-v", "--no-verbose", "src"], conflict),
+            (["--verbose", "-v", "src"], twice), (["-v", "--verbose=true", "src"], twice),
+            (["-v", "--verbose=false", "src"], "conflicting values for option --verbose"),
+            (["-v", "--no-verbose", "src"], conflict),
             (["--no-verbose", "-v", "src"], conflict), (["-qv", "--no-verbose", "src"], conflict),
             (["-o", "a", "--output", "b", "src"], "option --output was given twice"),
             (["-oa", "-ob", "src"], "option --output was given twice"),
