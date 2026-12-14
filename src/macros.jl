@@ -92,6 +92,7 @@ end
     @option name::Type = default short='n'
     @option name::Type = default long="custom-name"
     @option name::AbstractVector{T} required
+    @option name::AbstractVector{T} delimiter=','
     @option name::Type = default parser=f validate=pred
     @option name::Type = default value_name="NAME" hidden
     @option name::Type = default hint=:file
@@ -122,7 +123,12 @@ The exception to single-occurrence rules is an option whose type is an
 `AbstractVector{T}`, which may be repeated: each `--name value` parses
 `value` as `T` and appends it, replacing the default. Without an explicit
 default, it defaults to an empty vector unless marked `required`, which requires
-at least one occurrence.
+at least one occurrence. Add `delimiter=','` (any `Char`) to also split each
+supplied `--name value` on that single character (preserving empty pieces, with
+no quoting or escape syntax), parsing and validating each piece as `T` and
+appending them in order. Repeating the option still appends, so
+`--tag=a,b --tag c` yields `["a", "b", "c"]`. Note that shells do not split
+inside quotes, and shell completion of partial delimited segments is deferred.
 
 A trailing `short='n'` (or bare `short` to use the first letter of `name`) also
 accepts `-n value` and `-nvalue` (or sets a Boolean switch with `-n`; there is no
@@ -180,6 +186,8 @@ function _field_attributes(kind, settings)
     hidden = false
     hint = nothing
     has_hint = false
+    delimiter = nothing
+    has_delimiter = false
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
         if name === :short
@@ -229,11 +237,17 @@ function _field_attributes(kind, settings)
             has_hint && throw(ArgumentError("completion hint given twice"))
             hint = value
             has_hint = true
+        elseif name === :delimiter
+            kind === :positional && throw(ArgumentError("positional arguments cannot have a delimiter"))
+            has_value || throw(ArgumentError("delimiter requires a character such as delimiter=','"))
+            has_delimiter && throw(ArgumentError("delimiter given twice"))
+            delimiter = value
+            has_delimiter = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short, infer_short, long, required, parser, validate, value_name, hidden, hint)
+    return (; short, infer_short, long, required, parser, validate, value_name, hidden, hint, delimiter)
 end
 
 """
@@ -247,7 +261,8 @@ Declare a command whose fields are marked with one of the following:
 A string immediately above a declaration becomes its CLI help text. Options
 accept trailing `short` or `short='x'` settings for a one-letter alias,
 `long="name"` to override the long option name, `required` on vector fields
-to require at least one value, and bare `hidden` to omit them from help and
+to require at least one value, `delimiter=','` on vector options to split each
+supplied value on a `Char`, and bare `hidden` to omit them from help and
 completion suggestions. Positionals and options also accept trailing
 `parser=f`, `validate=pred`, `value_name="NAME"`, and `hint=:file` settings.
 
@@ -341,6 +356,7 @@ function _struct_command(definition)
         value_name = attrs.value_name
         hidden = attrs.hidden
         hint = attrs.hint
+        delimiter = attrs.delimiter
         has_default = declaration isa Expr && declaration.head === :(=)
         attrs.required && has_default &&
             throw(ArgumentError("required cannot be combined with a default value"))
@@ -376,7 +392,7 @@ function _struct_command(definition)
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter))
         end
         push!(specs.args, spec_expr)
         description = ""

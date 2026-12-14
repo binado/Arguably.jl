@@ -952,4 +952,52 @@ end
     @test err_invalid_pos.message == "invalid value \"nope\" for target (expected Int64)"
 end
 
+@command struct DelimitedOptions
+    @positional items::Vector{String}
+    @option tag::Vector{String} short = 't' delimiter = ','
+    @option plain::Vector{String}
+    @option nums::Vector{Int} delimiter = ','
+    @option ports::Vector{Int} delimiter = ',' validate = in(1:65535)
+    @option scaled::Vector{Int} delimiter = ':' parser = s -> parse(Int, s) * 10
+end
+
+@testset "Delimited vector options" begin
+    # Split and repeat in mixed forms.
+    parsed = Arguably.parse(DelimitedOptions, ["--tag=a,b", "--tag", "c"])
+    @test parsed.tag == ["a", "b", "c"]
+
+    mixed = Arguably.parse(DelimitedOptions, ["--tag", "a", "--tag", "b,c"])
+    @test mixed.tag == ["a", "b", "c"]
+
+    short_mixed = Arguably.parse(DelimitedOptions, ["-ta,b", "-t", "c"])
+    @test short_mixed.tag == ["a", "b", "c"]
+
+    # Empty string elements are preserved.
+    @test Arguably.parse(DelimitedOptions, ["--tag=a,,b"]).tag == ["a", "", "b"]
+    @test Arguably.parse(DelimitedOptions, ["--tag="]).tag == [""]
+    @test Arguably.parse(DelimitedOptions, ["--tag=,"]).tag == ["", ""]
+
+    # No quoting or escaping is interpreted inside delimited values.
+    @test Arguably.parse(DelimitedOptions, ["--tag=\"a,b\""]).tag == ["\"a", "b\""]
+
+    # Without delimiter, neither vector options nor vector positionals split.
+    no_split = Arguably.parse(DelimitedOptions, ["x,y", "--plain=a,b"])
+    @test no_split.items == ["x,y"]
+    @test no_split.plain == ["a,b"]
+
+    # Custom parser combined with delimiter.
+    scaled = Arguably.parse(DelimitedOptions, ["--scaled=2:3", "--scaled", "4"])
+    @test scaled.scaled == [20, 30, 40]
+
+    # Numeric conversion failure on a delimited element.
+    @test_throws Arguably.CLIError("invalid value \"bad\" for --nums (expected Int64)", "delim") Arguably.parse(
+        DelimitedOptions, ["--nums=1,bad,3"]; program = "delim"
+    )
+
+    # Validation predicate failure on the second element.
+    @test_throws Arguably.CLIError("invalid value \"70000\" for --ports", "delim") Arguably.parse(
+        DelimitedOptions, ["--ports=80,70000"]; program = "delim"
+    )
+end
+
 end
