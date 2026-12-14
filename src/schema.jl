@@ -1,10 +1,14 @@
 abstract type ArgumentSpec end
 
-struct PositionalSpec <: ArgumentSpec
+struct PositionalSpec{D <: Union{Nothing, Function}} <: ArgumentSpec
     field::Symbol
     type::Type
     description::String
+    default::D
 end
+
+PositionalSpec(field::Symbol, type::Type, description::String) =
+    PositionalSpec{Nothing}(field, type, description, nothing)
 
 struct OptionSpec{D <: Union{Nothing, Function}} <: ArgumentSpec
     field::Symbol
@@ -53,7 +57,7 @@ _label(spec::Union{OptionSpec, FlagSpec}) = spec.long
 _is_repeated(::ArgumentSpec) = false
 _is_repeated(spec::Union{PositionalSpec, OptionSpec}) = spec.type <: AbstractVector
 
-_is_required(::PositionalSpec) = true
+_is_required(spec::PositionalSpec) = isnothing(spec.default)
 _is_required(spec::OptionSpec) = isnothing(spec.default)
 _is_required(::FlagSpec) = false
 
@@ -65,9 +69,15 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
 
     function CommandSchema(type::Type{T}, specs::S) where {T, S <: Tuple{Vararg{ArgumentSpec}}}
         repeated = false
+        optional = false
         for spec in specs
             spec isa PositionalSpec || continue
             repeated && throw(ArgumentError("only the last positional argument may be a vector"))
+            if _is_required(spec)
+                optional && throw(ArgumentError("required positional argument $(spec.field) cannot follow an optional positional argument"))
+            else
+                optional = true
+            end
             repeated = _is_repeated(spec)
         end
         return new{T, S}(type, specs)
@@ -100,11 +110,18 @@ function _kebab_case(name::Symbol)
     return lowercase(s)
 end
 
-# A repeatable option defaults to an empty vector; other fields have no default.
+# A repeatable option defaults to an empty vector, and a nullable scalar
+# `Union{Nothing, T}` (excluding `Any` and `Nothing`) defaults to `nothing`.
 # The field type is only known once the declaration is evaluated, so this is
 # called from the generated `CommandSchema`.
 _implicit_default(::Type) = nothing
+_implicit_default(::Type{Nothing}) = nothing
+_implicit_default(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? nothing : () -> nothing
 _implicit_default(::Type{V}) where {V <: AbstractVector} = () -> eltype(V)[]
+
+_implicit_positional_default(::Type) = nothing
+_implicit_positional_default(::Type{Nothing}) = nothing
+_implicit_positional_default(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? nothing : () -> nothing
 
 """
     Arguably.CLIError(message, program=nothing)
@@ -166,8 +183,8 @@ _value_type(::Type{Union{Nothing, T}}) where {T} = T
     Arguably.parse_value(T, text)
 
 Convert one argument to type `T`. Julia enums accept exact member names, not
-integer codes. An optional `Union{Nothing, T}` field parses its value as `T`,
-so declare it with a `nothing` default. Other types fall back to `Base.parse`;
+integer codes. A `Union{Nothing, T}` field parses its value as `T` and defaults
+to `nothing` when no default is given. Other types fall back to `Base.parse`;
 extend this function for your own types when that is not suitable.
 
 Throw an `ArgumentError` (or a [`Arguably.CLIError`](@ref)) to reject the text;

@@ -52,9 +52,23 @@ end
 end
 
 const Switch = Bool
+const MaybeInt = Union{Nothing, Int}
+const pos_defaults = Ref(0)
+next_pos_default() = (pos_defaults[] += 1)
 
 @command function switches(; verbose::Switch, color::Base.Bool = true)
     return (verbose, color)
+end
+
+@command function copy_with_defaults(
+        source::String,
+        limit::MaybeInt,
+        destination::String = "out",
+        count::Int = next_pos_default();
+        tag::Union{Nothing, String},
+        extra::MaybeInt,
+    )
+    return (source, limit, destination, count, tag, extra)
 end
 
 @testset "Resolved Boolean keywords" begin
@@ -67,8 +81,29 @@ end
     end
 end
 
+@testset "Function positional defaults and nullable parameters" begin
+    pos_defaults[] = 0
+    cmd = Arguably.parse(CopyWithDefaults, ["src"])
+    @test copy_with_defaults(cmd) == ("src", nothing, "out", 1, nothing, nothing)
+    @test pos_defaults[] == 1
+
+    cmd = Arguably.parse(CopyWithDefaults, ["src", "5", "dst", "42", "--tag=v1", "--extra", "7"])
+    @test copy_with_defaults(cmd) == ("src", 5, "dst", 42, "v1", 7)
+    @test pos_defaults[] == 1
+
+    @test_throws ErrorException @eval @command function bad_pos_order(a::String = "x", b::String)
+        return (a, b)
+    end
+    @test_throws ArgumentError @eval @command function bad_nullable_order(a::MaybeInt, b::String)
+        return (a, b)
+    end
+    @test_throws ArgumentError @eval @command function bad_nullable_vector(a::MaybeInt, bs::Vector{String})
+        return (a, bs)
+    end
+end
+
 @testset "Unsupported function signatures" begin
-    for signature in (:(bad(x)), :(bad(x::Int = 1)), :(bad(xs::Int...)), :(bad(; x = 1)))
+    for signature in (:(bad(x)), :(bad(xs::Int...)), :(bad(; x = 1)))
         definition = Expr(:function, signature, Expr(:block))
         @test_throws ArgumentError macroexpand(@__MODULE__, :(@command $definition))
     end

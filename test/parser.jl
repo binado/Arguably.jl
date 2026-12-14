@@ -489,6 +489,143 @@ end
     @test_throws Arguably.CLIError Arguably.parse(ShortTool, ["flag", "-v", "csv"])
 end
 
+const MaybeInt = Union{Nothing, Int}
+const pos_default_calls = Ref(0)
+next_pos_default() = (pos_default_calls[] += 1)
+
+@command struct PositionalDefaults
+    @positional source::String
+    @positional destination::String = "out"
+    @positional count::Int = next_pos_default()
+end
+
+@command struct NullablePositionals
+    @positional required::String
+    @positional limit::Union{Nothing, Int}
+    @positional alias_limit::MaybeInt
+    @positional level::Union{Nothing, Level}
+    @positional overridden::Union{Nothing, Int} = 5
+    @positional explicit_nothing::Union{Nothing, Int} = nothing
+end
+
+@command struct ImplicitNullableOption
+    @option limit::Union{Nothing, Int}
+    @option alias_limit::MaybeInt
+    @option overridden::Union{Nothing, Int} = 5
+end
+
+@command struct RequiredOptionOptionalPositional
+    @option target::String
+    @positional source::String = "default-src"
+end
+
+@command struct RequiredAnyPositional
+    @positional value::Any
+end
+
+@command struct RequiredNothingPositional
+    @positional value::Nothing
+end
+
+@command struct RequiredAnyOption
+    @option value::Any
+end
+
+@command struct RequiredNothingOption
+    @option value::Nothing
+end
+
+@command struct PositionalBool
+    @positional required_flag::Bool
+    @positional optional_flag::Bool = true
+end
+
+@testset "Optional positionals and nullable scalars" begin
+    # Explicit positional defaults and lazy evaluation
+    pos_default_calls[] = 0
+    parsed = Arguably.parse(PositionalDefaults, ["src"])
+    @test parsed.source == "src"
+    @test parsed.destination == "out"
+    @test parsed.count == 1
+    @test pos_default_calls[] == 1
+
+    parsed = Arguably.parse(PositionalDefaults, ["src", "dest", "99"])
+    @test parsed.source == "src"
+    @test parsed.destination == "dest"
+    @test parsed.count == 99
+    @test pos_default_calls[] == 1
+
+    @test Arguably.parse(PositionalDefaults, ["--", "--flag", "--other"]).destination == "--other"
+    @test pos_default_calls[] == 2
+    @test Arguably.parse(PositionalDefaults, ["--", "--flag"]).destination == "out"
+    @test pos_default_calls[] == 3
+
+    # Nullable positionals (including type aliases, override, and explicit nothing)
+    parsed = Arguably.parse(NullablePositionals, ["req"])
+    @test parsed.required == "req"
+    @test isnothing(parsed.limit)
+    @test isnothing(parsed.alias_limit)
+    @test isnothing(parsed.level)
+    @test parsed.overridden == 5
+    @test isnothing(parsed.explicit_nothing)
+
+    parsed = Arguably.parse(NullablePositionals, ["req", "10", "20", "high", "30", "40"])
+    @test parsed.limit == 10
+    @test parsed.alias_limit == 20
+    @test parsed.level === high
+    @test parsed.overridden == 30
+    @test parsed.explicit_nothing == 40
+
+    # Implicit nullable options (including type aliases and override)
+    parsed = Arguably.parse(ImplicitNullableOption, String[])
+    @test isnothing(parsed.limit)
+    @test isnothing(parsed.alias_limit)
+    @test parsed.overridden == 5
+
+    parsed = Arguably.parse(ImplicitNullableOption, ["--limit", "7", "--alias-limit=8", "--overridden=9"])
+    @test parsed.limit == 7
+    @test parsed.alias_limit == 8
+    @test parsed.overridden == 9
+
+    # Required option remains required when positionals are optional
+    @test_throws "missing required argument --target" Arguably.parse(RequiredOptionOptionalPositional, String[])
+    parsed = Arguably.parse(RequiredOptionOptionalPositional, ["--target", "t"])
+    @test parsed.target == "t"
+    @test parsed.source == "default-src"
+
+    # Any and Nothing remain required without an explicit default
+    @test_throws "missing required argument value" Arguably.parse(RequiredAnyPositional, String[])
+    @test_throws "missing required argument value" Arguably.parse(RequiredNothingPositional, String[])
+    @test_throws "missing required argument --value" Arguably.parse(RequiredAnyOption, String[])
+    @test_throws "missing required argument --value" Arguably.parse(RequiredNothingOption, String[])
+
+    # Positional Bool parses Boolean tokens normally
+    parsed = Arguably.parse(PositionalBool, ["true"])
+    @test parsed.required_flag === true
+    @test parsed.optional_flag === true
+    parsed = Arguably.parse(PositionalBool, ["false", "false"])
+    @test parsed.required_flag === false
+    @test parsed.optional_flag === false
+
+    # Invalid optional-before-required positional order
+    @test_throws ArgumentError @eval @command struct OptionalBeforeRequiredScalar
+        @positional first::String = "a"
+        @positional second::String
+    end
+    @test_throws ArgumentError @eval @command struct NullableBeforeRequiredScalar
+        @positional first::Union{Nothing, Int}
+        @positional second::String
+    end
+    @test_throws ArgumentError @eval @command struct OptionalBeforeRequiredVector
+        @positional first::String = "a"
+        @positional rest::Vector{String}
+    end
+    @test_throws ArgumentError @eval @command struct NullableBeforeRequiredVector
+        @positional first::MaybeInt
+        @positional rest::Vector{String}
+    end
+end
+
 @testset "Subcommands" begin
     @test Arguably.subcommands(CatalogTool) == ("inspect" => Inspect, "export-catalog" => ExportCatalog)
     @test Arguably.subcommands(ReversedTool) == ("export-catalog" => ExportCatalog, "inspect" => Inspect)

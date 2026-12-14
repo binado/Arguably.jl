@@ -138,7 +138,8 @@ function _write_help(io, schema::CommandSchema, program, theme)
     has_optional && print(io, " [options]")
     for spec in positionals
         print(io, " ")
-        printstyled(io, "<", spec.field, ">", _is_repeated(spec) ? "..." : ""; color = theme.highlight)
+        open, close = _is_required(spec) ? ("<", ">") : ("[", "]")
+        printstyled(io, open, spec.field, close, _is_repeated(spec) ? "..." : ""; color = theme.highlight)
     end
     println(io)
     summary = _summary(schema.type)
@@ -150,6 +151,7 @@ function _write_help(io, schema::CommandSchema, program, theme)
             printstyled(io, spec.field; color = theme.highlight)
             print(io, "  ", spec.description)
             _help_choices(io, spec.type)
+            _is_required(spec) || print(io, " (optional)")
             println(io)
         end
     end
