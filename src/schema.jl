@@ -31,6 +31,7 @@ end
 _kebab_field(field::Symbol) = replace(string(field), '_' => '-')
 _option_name(field::Symbol) = "--" * _kebab_field(field)
 _negated_option_name(field::Symbol) = "--no-" * _kebab_field(field)
+_negated_long(long::AbstractString) = "--no-" * chopprefix(long, "--")
 
 function OptionSpec(
         field::Symbol,
@@ -68,19 +69,33 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
     specs::S
 
     function CommandSchema(type::Type{T}, specs::S) where {T, S <: Tuple{Vararg{ArgumentSpec}}}
+        resolved = map(specs) do spec
+            spec isa OptionSpec && spec.type === Bool || return spec
+            default = something(spec.default, () -> false)
+            return FlagSpec(spec.field, spec.long, _negated_long(spec.long), spec.short, spec.description, default)
+        end
         repeated = false
         optional = false
-        for spec in specs
-            spec isa PositionalSpec || continue
-            repeated && throw(ArgumentError("only the last positional argument may be a vector"))
-            if _is_required(spec)
-                optional && throw(ArgumentError("required positional argument $(spec.field) cannot follow an optional positional argument"))
+        option_names = Set(["--help", "-h"])
+        for spec in resolved
+            if spec isa PositionalSpec
+                repeated && throw(ArgumentError("only the last positional argument may be a vector"))
+                if _is_required(spec)
+                    optional && throw(ArgumentError("required positional argument $(spec.field) cannot follow an optional positional argument"))
+                else
+                    optional = true
+                end
+                repeated = _is_repeated(spec)
             else
-                optional = true
+                spellings = spec isa FlagSpec ? (spec.long, spec.negated) : (spec.long,)
+                isnothing(spec.short) || (spellings = (spellings..., "-$(spec.short)"))
+                for option in spellings
+                    option in option_names && throw(ArgumentError("duplicate or reserved option $option"))
+                    push!(option_names, option)
+                end
             end
-            repeated = _is_repeated(spec)
         end
-        return new{T, S}(type, specs)
+        return new{T, typeof(resolved)}(type, resolved)
     end
 end
 

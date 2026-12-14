@@ -12,7 +12,7 @@ using Test
     "Number of attempts."
     @option retries::Int = 3
     "Print extra details."
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 "Export catalog data."
@@ -29,8 +29,8 @@ end
     "Nesting level."
     @option level::Int = 0 short = 'l'
     "Print progress."
-    @flag verbose::Bool short = 'v'
-    @flag quiet::Bool short = 'q'
+    @option verbose::Bool short = 'v'
+    @option quiet::Bool short = 'q'
     "Number of attempts."
     @option retries::Int = 1
     "Tags to attach."

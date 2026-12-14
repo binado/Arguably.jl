@@ -14,7 +14,7 @@ const DEFAULT_COUNT = 3
     "Number of attempts."
     @option retries::Int = DEFAULT_COUNT
     "Print extra details."
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 @command struct ExportCatalog
@@ -24,7 +24,7 @@ end
 @command struct QualifiedMarkers
     Arguably.@positional path::String
     Arguably.@option retries::Int = 1
-    Arguably.@flag dry_run::Bool
+    Arguably.@option dry_run::Bool
 end
 
 @command struct _Hidden end
@@ -47,15 +47,17 @@ using .ImportedCommands
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
-    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option", "@flag"))
+    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option"))
         @test Base.isexported(Arguably, sym)
     end
+    @test !isdefined(Arguably, Symbol("@flag"))
+    @test !Base.isexported(Arguably, Symbol("@flag"))
 end
 
 @testset "Field markers" begin
     parsed = Arguably.parse(QualifiedMarkers, ["here", "--retries=2", "--dry-run"])
     @test parsed.path == "here" && parsed.retries == 2 && parsed.dry_run
-    for marker in ("@positional", "@option", "@flag")
+    for marker in ("@positional", "@option")
         err = try
             Core.eval(Module(), Meta.parse("using Arguably; $marker x::Bool"))
         catch err
@@ -64,18 +66,25 @@ end
         @test err isa LoadError
         @test err.error == ArgumentError("$marker can only mark a field inside an @command struct")
     end
+    unknown_flag = try
+        Core.eval(Module(), Meta.parse("using Arguably; @command struct BadFlag; @flag verbose::Bool; end"))
+    catch err
+        err
+    end
+    @test unknown_flag isa LoadError
+    @test unknown_flag.error == ArgumentError("unknown field marker: @flag")
 end
 
 @command struct SpacedAttributes
     @positional target::String
     @option port::Int = 1 + 2 short = 'p'
-    @flag verbose::Bool = true short = 'v'
+    @option verbose::Bool = true short = 'v'
 end
 
 @command struct ParenthesizedAttributes
     @positional(target::String)
     @option(port::Int = 1 + 2, short = 'p')
-    @flag(verbose::Bool = true, short = 'v')
+    @option(verbose::Bool = true, short = 'v')
 end
 
 @testset "Short alias declarations" begin
@@ -90,9 +99,9 @@ end
     end
     letter_error(value) = ArgumentError("short alias must be an ASCII letter such as short='o', got $value")
     for (fields, expected) in (
-            ("@flag help_me::Bool short='h'", ArgumentError("duplicate or reserved option -h")),
-            ("@option a::Int short='o'\n@flag b::Bool short='o'", ArgumentError("duplicate or reserved option -o")),
-            ("@option a::Int short='A'\n@flag b::Bool short='a'", nothing),
+            ("@option help_me::Bool short='h'", ArgumentError("duplicate or reserved option -h")),
+            ("@option a::Int short='o'\n@option b::Bool short='o'", ArgumentError("duplicate or reserved option -o")),
+            ("@option a::Int short='A'\n@option b::Bool short='a'", nothing),
             ("@option a::Int short='1'", letter_error("'1'")),
             ("@option a::Int short=\"a\"", letter_error("\"a\"")),
             ("@option a::Int short='é'", letter_error("'é'")),
@@ -102,12 +111,12 @@ end
             ("@positional a::Int short", ArgumentError("positional arguments cannot have a short alias")),
             ("@option a::Int short='a' short='b'", ArgumentError("short alias given twice")),
             ("@option(a::Int, short='a', short='b')", ArgumentError("short alias given twice")),
-            ("@flag a::Bool short='a' short='b'", ArgumentError("short alias given twice")),
+            ("@option a::Bool short='a' short='b'", ArgumentError("short alias given twice")),
             ("@option a::Int short", ArgumentError("short alias requires a value such as short='o'")),
-            ("@flag a::Bool short", ArgumentError("short alias requires a value such as short='o'")),
+            ("@option a::Bool short", ArgumentError("short alias requires a value such as short='o'")),
             ("@option a::Int long='a'", ArgumentError("unknown field setting: long = 'a'")),
             ("@option a::Int hidden", ArgumentError("unknown field setting: hidden")),
-            ("@flag a::Bool hidden", ArgumentError("unknown field setting: hidden")),
+            ("@option a::Bool hidden", ArgumentError("unknown field setting: hidden")),
             ("@positional a::Int hidden", ArgumentError("unknown field setting: hidden")),
             ("@option a::Int 123", ArgumentError("malformed field setting: 123")),
             ("@option a::Int foo()", ArgumentError("malformed field setting: foo()")),
@@ -115,7 +124,7 @@ end
             ("@option a::Int 1 = 2", ArgumentError("malformed field setting: 1 = 2")),
             ("@option port::Int = 1 + 2 short='p'", nothing),
             ("@option(port::Int = 1 + 2, short='p')", nothing),
-            ("@flag a::Bool = true short='a'", nothing),
+            ("@option a::Bool = true short='a'", nothing),
             ("Arguably.@option a::Int short='a'", nothing),
         )
         @test declaration_error(fields) == expected
@@ -187,6 +196,71 @@ end
     @test group_schema isa Arguably.GroupSchema
     @test group_schema.type === CatalogTool
     @test_throws ArgumentError Arguably.command_spec(CatalogTool)
+end
+
+const Switch = Bool
+
+@command struct InferredSwitches
+    @positional flag::Bool
+    @option plain::Bool
+    @option aliased::Switch
+    @option base_bool::Base.Bool = true
+    @option core_bool::Core.Bool = false
+    @option maybe::Union{Nothing, Bool}
+    @option flags::Vector{Bool}
+end
+
+@testset "Boolean switch inference" begin
+    specs = Arguably._schema(InferredSwitches).specs
+    @test specs[1] isa Arguably.PositionalSpec
+    @test specs[2] isa Arguably.FlagSpec
+    @test specs[3] isa Arguably.FlagSpec
+    @test specs[4] isa Arguably.FlagSpec
+    @test specs[5] isa Arguably.FlagSpec
+    @test specs[6] isa Arguably.OptionSpec
+    @test specs[7] isa Arguably.OptionSpec
+
+    defaults = Arguably.parse(InferredSwitches, ["true"])
+    @test defaults.flag === true
+    @test defaults.plain === false
+    @test defaults.aliased === false
+    @test defaults.base_bool === true
+    @test defaults.core_bool === false
+    @test isnothing(defaults.maybe)
+    @test defaults.flags == Bool[]
+
+    parsed = Arguably.parse(
+        InferredSwitches,
+        ["false", "--plain", "--aliased=1", "--no-base-bool", "--core-bool=true", "--maybe", "true", "--flags", "true", "--flags", "false"],
+    )
+    @test parsed.flag === false
+    @test parsed.plain === true
+    @test parsed.aliased === true
+    @test parsed.base_bool === false
+    @test parsed.core_bool === true
+    @test parsed.maybe === true
+    @test parsed.flags == [true, false]
+
+    for fields in (
+            "@option debug::Main.MacroTests.Switch\n@option no_debug::String",
+            "@option no_debug::String\n@option debug::Main.MacroTests.Switch",
+        )
+        err = try
+            Core.eval(Module(), Meta.parse("using Arguably; @command struct NegCollision\n$fields\nend"))
+            nothing
+        catch e
+            e isa LoadError ? e.error : e
+        end
+        @test err == ArgumentError("duplicate or reserved option --no-debug")
+    end
+
+    help_err = try
+        Core.eval(Module(), Meta.parse("using Arguably; @command struct HelpCollision; @option help::Bool; end"))
+        nothing
+    catch e
+        e isa LoadError ? e.error : e
+    end
+    @test help_err == ArgumentError("duplicate or reserved option --help")
 end
 
 end

@@ -9,7 +9,7 @@ using Test
     @positional catalog::String
     @positional scale::Float64
     @option retries::Int = 3
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 @command struct Required
@@ -23,7 +23,7 @@ end
 @subcommands AliasedTool Inspect "export" => Required HTTPServer
 
 @command struct ShortFlag
-    @flag verbose::Bool short = 'v'
+    @option verbose::Bool short = 'v'
 end
 
 @command struct ShortOption
@@ -34,7 +34,7 @@ end
 
 @command struct FlagPositional
     @positional format::OutputFormat
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 struct NotACommand

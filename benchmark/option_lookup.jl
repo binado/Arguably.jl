@@ -8,25 +8,25 @@ using Random
 @command struct Sync
     @positional path::String
     @option retries::Int = 3 short = 'r'
-    @flag push::Bool = false short = 'p'
+    @option push::Bool = false short = 'p'
 end
 
 @command struct RemoteSync
     @positional path::String
     @option retries::Int = 3 short = 'r'
-    @flag push::Bool = false short = 'p'
+    @option push::Bool = false short = 'p'
     @option remote::String = "origin"
     @option branch::String = "main" short = 'b'
     @option timeout::Int = 30 short = 't'
     @option jobs::Int = 4 short = 'j'
     @option depth::Int = 1
     @option log_file::String = ""
-    @flag verbose::Bool = false short = 'v'
-    @flag force::Bool = false short = 'f'
-    @flag dry_run::Bool = false short = 'n'
-    @flag prune::Bool = false
-    @flag tags::Bool = true
-    @flag submodules::Bool = false
+    @option verbose::Bool = false short = 'v'
+    @option force::Bool = false short = 'f'
+    @option dry_run::Bool = false short = 'n'
+    @option prune::Bool = false
+    @option tags::Bool = true
+    @option submodules::Bool = false
 end
 
 # Mirror the setup in _parse_schema(::CommandSchema, ...) so the experiment

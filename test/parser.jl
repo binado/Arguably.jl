@@ -14,7 +14,7 @@ const DEFAULT_COUNT = 3
     "Number of attempts."
     @option retries::Int = DEFAULT_COUNT
     "Print extra details."
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 @command struct Required
@@ -24,7 +24,7 @@ end
 @command struct Empty end
 
 @command struct Defaults
-    @flag decorate::Bool = true
+    @option decorate::Bool = true
 end
 
 struct Key
@@ -128,8 +128,8 @@ end
     "Nesting level."
     @option level::Int = 0 short = 'l'
     "Print progress."
-    @flag verbose::Bool short = 'v'
-    @flag quiet::Bool short = 'q'
+    @option verbose::Bool short = 'v'
+    @option quiet::Bool short = 'q'
     "Number of attempts."
     @option retries::Int = 1
     "Tags to attach."
@@ -137,7 +137,7 @@ end
 end
 
 @command struct ShortFlag
-    @flag verbose::Bool short = 'v'
+    @option verbose::Bool short = 'v'
 end
 
 @command struct ShortOption
@@ -233,7 +233,7 @@ end
     @positional destination::String
     @positional sources::Vector{Key}
     @option count::Int = 1
-    @flag verbose::Bool
+    @option verbose::Bool
 end
 
 @command struct Formats
@@ -252,7 +252,7 @@ end
     @test_throws "invalid value \"xml\" for formats (expected one of: \"json\", \"csv\")" Arguably.parse(Formats, ["csv", "xml"])
     @test_throws ArgumentError @eval @command struct MisplacedVector
         @positional sources::Vector{String}
-        @flag verbose::Bool
+        @option verbose::Bool
         @positional destination::String
     end
 end
@@ -379,13 +379,13 @@ end
         @test err.message == message
     end
 
-    # Value-taking `@option x::Bool` remains unchanged.
+    # `@option x::Bool` is inferred as a Boolean switch.
     @test Arguably.parse(BoolOption, String[]).flag === false
     @test Arguably.parse(BoolOption, ["--flag=true"]).flag === true
-    @test Arguably.parse(BoolOption, ["--flag", "true"]).flag === true
-    @test Arguably.parse(BoolOption, ["--flag", "0"]).flag === false
-    @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--flag"])
-    @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--no-flag"])
+    @test Arguably.parse(BoolOption, ["--flag"]).flag === true
+    @test Arguably.parse(BoolOption, ["--no-flag"]).flag === false
+    @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--flag", "true"])
+    @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--flag", "0"])
 end
 
 @testset "Short aliases" begin
