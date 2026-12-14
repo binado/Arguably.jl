@@ -71,13 +71,17 @@ end
 """
     @option name::Type
     @option name::Type = default
+    @option name::Type = default short
     @option name::Type = default short='n'
+    @option name::Type = default long="custom-name"
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
-in `name` become hyphens. The option is required unless a default is given or
-the field type is `Union{Nothing, T}` (which defaults to `nothing`); the default
-expression is evaluated on each parse where the option is absent. Giving the
-option more than once is an error; the last value does not win.
+in `name` become hyphens by default; pass `long="custom-name"` to override the
+long option spelling while keeping the Julia field name unchanged. The option is
+required unless a default is given or the field type is `Union{Nothing, T}`
+(which defaults to `nothing`); the default expression is evaluated on each parse
+where the option is absent. Giving the option more than once is an error; the
+last value does not win.
 
 When the resolved field type is exact `Bool` (including aliases such as
 `const Switch = Bool`), `@option` defines a Boolean switch set with `--name`
@@ -90,6 +94,7 @@ use `--name=false` or `--no-name` instead. Giving opposite values is reported
 as a conflict, and repeating the same effective value is reported as given
 twice.
 
+<<<<<<< HEAD
 Options typed as `Union{Nothing, Bool}`, `Vector{Bool}`, or positional
 `Bool` arguments are not switches and still take explicit values.
 
@@ -98,16 +103,18 @@ The exception to single-occurrence rules is an option whose type is an
 `value` as `T` and appends it, replacing the default. Without an explicit
 default, it defaults to an empty vector.
 
-A trailing `short='n'` also accepts `-n value` and `-nvalue` (or sets a Boolean
-switch with `-n`; there is no short form that clears a switch). Short switches
-can be bundled, as in `-nq`, and the last letter of a bundle may be an option
-that takes a value. The alias must be an ASCII letter other than `h`, and unique
-within the command.
+A trailing `short='n'` (or bare `short` to use the first letter of `name`) also
+accepts `-n value` and `-nvalue` (or sets a Boolean switch with `-n`; there is no
+short form that clears a switch). Short switches can be bundled, as in `-nq`,
+and the last letter of a bundle may be an option that takes a value. The alias
+must be an ASCII letter other than `h`, and unique within the command.
+
+A trailing `long="custom-name"` overrides the derived `--name` spelling (and
+`--no-custom-name` for Boolean switches) without changing the Julia field name.
 """
 macro option(args...)
     return _misplaced_marker("@option")
 end
-
 # Accept `@option` as well as the qualified `Arguably.@option`.
 _marker_name(marker::Symbol) = marker
 _marker_name(marker::GlobalRef) = marker.name
@@ -127,20 +134,32 @@ end
 # Read trailing field attributes from a field declaration.
 function _field_attributes(kind, settings)
     short = nothing
+    infer_short = false
+    long = nothing
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
         if name === :short
             kind === :positional && throw(ArgumentError("positional arguments cannot have a short alias"))
-            has_value || throw(ArgumentError("short alias requires a value such as short='o'"))
-            isnothing(short) || throw(ArgumentError("short alias given twice"))
-            value isa Char && isascii(value) && isletter(value) ||
-                throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(value))"))
-            short = value
+            (isnothing(short) && !infer_short) || throw(ArgumentError("short alias given twice"))
+            if has_value
+                value isa Char && isascii(value) && isletter(value) ||
+                    throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(value))"))
+                short = value
+            else
+                infer_short = true
+            end
+        elseif name === :long
+            kind === :positional && throw(ArgumentError("positional arguments cannot have a long name"))
+            has_value || throw(ArgumentError("long option name requires a value such as long=\"name\""))
+            isnothing(long) || throw(ArgumentError("long option name given twice"))
+            value isa String ||
+                throw(ArgumentError("long option name must be a string such as long=\"name\", got $(repr(value))"))
+            long = value
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short)
+    return (; short, infer_short, long)
 end
 
 """
@@ -152,7 +171,8 @@ Declare a command whose fields are marked with one of the following:
 - [`@option`](@ref): named option (required unless a default is supplied or the type is `Union{Nothing, T}`; exact `Bool` fields become Boolean switches defaulting to `false`).
 
 A string immediately above a declaration becomes its CLI help text. Options
-accept a trailing `short='x'` setting for a one-letter alias.
+accept trailing `short` or `short='x'` settings for a one-letter alias, and
+`long="name"` to override the long option name.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
@@ -246,10 +266,18 @@ function _struct_command(definition)
         field_name, _ = field.args
         field_name in names && throw(ArgumentError("duplicate field: $field_name"))
         push!(names, field_name)
+        if attrs.infer_short
+            ch = first(string(field_name))
+            isascii(ch) && isletter(ch) ||
+                throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(ch))"))
+            short = ch
+        end
+        long_name = nothing
         if kind !== :positional
-            spelling = _kebab_field(field_name)
+            spelling = isnothing(attrs.long) ? _kebab_field(field_name) : attrs.long
             occursin(_NAME_PATTERN, spelling) ||
-                throw(ArgumentError("invalid option name: $field_name"))
+                throw(ArgumentError("invalid option name: $(repr(spelling))"))
+            long_name = "--" * spelling
         end
 
         field_idx += 1
@@ -264,7 +292,7 @@ function _struct_command(definition)
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_implicit_default))($type_expr))
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name))
         end
         push!(specs.args, spec_expr)
         description = ""

@@ -178,4 +178,25 @@ end
     end
 end
 
+@command struct HelpRenamedOptions
+    "Identity file."
+    @option identity_file::String long = "identity" short
+
+    "Port number."
+    @option port_num::Int = 22 short
+
+    "Dry run."
+    @option dry_run::Bool long = "custom" short
+end
+
+@testset "Help with inferred short aliases and long name overrides" begin
+    text = Arguably.help(HelpRenamedOptions; program = "tool")
+    @test occursin("Usage: tool --identity <String> [options]", text)
+    @test occursin("-i, --identity <String>", text)
+    @test occursin("-p, --port-num <Int64>", text)
+    @test occursin("-d, --custom", text)
+    @test !occursin("--identity-file", text)
+    @test !occursin("--dry-run", text)
+end
+
 end

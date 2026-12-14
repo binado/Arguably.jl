@@ -666,4 +666,60 @@ end
     @test isnothing(Arguably.CLIError("custom").program)
 end
 
+@command struct RenamedOptions
+    "Identity file."
+    @option identity_file::String long = "identity" short
+
+    "Port number."
+    @option port_num::Int = 22 short
+
+    "Dry run."
+    @option dry_run::Bool long = "custom" short
+end
+
+@testset "Inferred short aliases and long name overrides" begin
+    cmd = Arguably.parse(RenamedOptions, ["--identity", "id_rsa", "-p", "2222", "--custom"])
+    @test cmd.identity_file == "id_rsa"
+    @test cmd.port_num == 2222
+    @test cmd.dry_run === true
+
+    cmd2 = Arguably.parse(RenamedOptions, ["-iid_rsa", "--no-custom"])
+    @test cmd2.identity_file == "id_rsa"
+    @test cmd2.port_num == 22
+    @test cmd2.dry_run === false
+
+    err_conflict = try
+        Arguably.parse(RenamedOptions, ["--identity=key", "--custom=false", "-d"])
+    catch err
+        err
+    end
+    @test err_conflict isa Arguably.CLIError
+    @test err_conflict.message == "conflicting values for option --custom"
+
+    cmd4 = Arguably.parse(RenamedOptions, ["--identity=key", "--custom=false"])
+    @test cmd4.identity_file == "key"
+    @test cmd4.dry_run === false
+
+    for (argv, message) in (
+            (["--identity-file", "id_rsa"], "unknown option --identity-file"),
+            (["--identity", "id_rsa", "--dry-run"], "unknown option --dry-run"),
+            (["--identity", "id_rsa", "--no-dry-run"], "unknown option --no-dry-run"),
+            (["--identity"], "missing value for --identity"),
+            (["-i"], "missing value for --identity"),
+            (["--identity", "id_rsa", "--port-num", "abc"], "invalid value \"abc\" for --port-num (expected Int64)"),
+            (["--identity", "id_rsa", "-p", "abc"], "invalid value \"abc\" for --port-num (expected Int64)"),
+            (["--identity", "a", "--identity", "b"], "option --identity was given twice"),
+            (["--identity", "a", "--custom", "--no-custom"], "option --custom and --no-custom conflict"),
+            (["--identity", "a", "--no-custom", "--no-custom"], "option --no-custom was given twice"),
+        )
+        err = try
+            Arguably.parse(RenamedOptions, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+end
+
 end

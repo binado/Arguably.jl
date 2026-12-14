@@ -30,7 +30,6 @@ end
 
 _kebab_field(field::Symbol) = replace(string(field), '_' => '-')
 _option_name(field::Symbol) = "--" * _kebab_field(field)
-_negated_option_name(field::Symbol) = "--no-" * _kebab_field(field)
 _negated_long(long::AbstractString) = "--no-" * chopprefix(long, "--")
 
 function OptionSpec(
@@ -39,8 +38,9 @@ function OptionSpec(
         description::String,
         default::D,
         short::Union{Nothing, Char},
+        long::String = _option_name(field),
     ) where {D <: Union{Nothing, Function}}
-    return OptionSpec{D}(field, type, _option_name(field), short, description, default)
+    return OptionSpec{D}(field, type, long, short, description, default)
 end
 
 function FlagSpec(
@@ -48,8 +48,9 @@ function FlagSpec(
         description::String,
         default::D,
         short::Union{Nothing, Char},
+        long::String = _option_name(field),
     ) where {D <: Function}
-    return FlagSpec{D}(field, _option_name(field), _negated_option_name(field), short, description, default)
+    return FlagSpec{D}(field, long, _negated_long(long), short, description, default)
 end
 
 _label(spec::PositionalSpec) = string(spec.field)
