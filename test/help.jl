@@ -218,4 +218,17 @@ end
     @test !occursin("--dry-run", text)
 end
 
+@command struct ThrowingHooksHelp
+    "Port number."
+    @positional port::Int parser = (_ -> error("parser should not run")) validate = (_ -> error("validate should not run"))
+    "Limit value."
+    @option limit::Int = 10 parser = (_ -> error("parser should not run")) validate = (_ -> error("validate should not run"))
+end
+
+@testset "Help skips field hooks" begin
+    rendered = Arguably.help(ThrowingHooksHelp)
+    @test occursin("Usage: throwing-hooks-help [options] <port>", rendered)
+    @test occursin("--limit <Int64>", rendered)
+end
+
 end

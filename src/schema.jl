@@ -1,22 +1,34 @@
 abstract type ArgumentSpec end
 
-struct PositionalSpec{D <: Union{Nothing, Function}} <: ArgumentSpec
+struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     field::Symbol
     type::Type
     description::String
     default::D
+    parser::P
+    validate::V
 end
 
-PositionalSpec(field::Symbol, type::Type, description::String) =
-    PositionalSpec{Nothing}(field, type, description, nothing)
+function PositionalSpec(
+        field::Symbol,
+        type::Type,
+        description::String,
+        default::D = nothing;
+        parser::P = nothing,
+        validate::V = nothing,
+    ) where {D <: Union{Nothing, Function}, P, V}
+    return PositionalSpec{D, P, V}(field, type, description, default, parser, validate)
+end
 
-struct OptionSpec{D <: Union{Nothing, Function}} <: ArgumentSpec
+struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     field::Symbol
     type::Type
     long::String
     short::Union{Nothing, Char}
     description::String
     default::D
+    parser::P
+    validate::V
 end
 
 struct FlagSpec{D <: Function} <: ArgumentSpec
@@ -38,9 +50,11 @@ function OptionSpec(
         description::String,
         default::D,
         short::Union{Nothing, Char},
-        long::String = _option_name(field),
-    ) where {D <: Union{Nothing, Function}}
-    return OptionSpec{D}(field, type, long, short, description, default)
+        long::String = _option_name(field);
+        parser::P = nothing,
+        validate::V = nothing,
+    ) where {D <: Union{Nothing, Function}, P, V}
+    return OptionSpec{D, P, V}(field, type, long, short, description, default, parser, validate)
 end
 
 function FlagSpec(
@@ -72,6 +86,8 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
     function CommandSchema(type::Type{T}, specs::S) where {T, S <: Tuple{Vararg{ArgumentSpec}}}
         resolved = map(specs) do spec
             spec isa OptionSpec && spec.type === Bool || return spec
+            isnothing(spec.parser) || throw(ArgumentError("Boolean switches cannot have a custom parser"))
+            isnothing(spec.validate) || throw(ArgumentError("Boolean switches cannot have a validation predicate"))
             default = something(spec.default, () -> false)
             return FlagSpec(spec.field, spec.long, _negated_long(spec.long), spec.short, spec.description, default)
         end

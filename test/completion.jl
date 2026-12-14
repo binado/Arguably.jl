@@ -170,4 +170,16 @@ end
     end
 end
 
+@command struct ThrowingHooksCompletion
+    @positional port::Int parser = (_ -> error("parser should not run")) validate = (_ -> error("validate should not run"))
+    @option limit::Int = 10 parser = (_ -> error("parser should not run")) validate = (_ -> error("validate should not run"))
+end
+
+@testset "Completion skips field hooks" begin
+    for shell in (:bash, :zsh)
+        script = Arguably.completion(ThrowingHooksCompletion, shell)
+        @test occursin("--limit", script)
+    end
+end
+
 end
