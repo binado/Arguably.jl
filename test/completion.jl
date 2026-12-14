@@ -55,6 +55,12 @@ end
     @option debug::Bool short = 'd' hidden
 end
 
+@command struct CompletionLongAliases
+    @option output_file::String aliases = ("out", "dest") short
+    @option dry_run::Bool aliases = ("simulate",) short
+    @option secret::String = "a" aliases = ("hidden-alias",) hidden
+end
+
 struct NotACommand
     x::Int
 end
@@ -194,6 +200,17 @@ end
             flush(io)
             @test split(read(`$executable -c $driver completion-test $path -`, String), '\n'; keepempty = false) ==
                 ["-h", "--help"]
+        end
+        # Option name suggestions remain canonical when long aliases are declared.
+        mktemp() do path, io
+            Arguably.completion(io, CompletionLongAliases, shell; program = "tool")
+            flush(io)
+            @test split(read(`$executable -c $driver completion-test $path -`, String), '\n'; keepempty = false) ==
+                ["-h", "--help", "-o", "--output-file", "-d", "--dry-run", "--no-dry-run"]
+            @test read(`$executable -c $driver completion-test $path --ou`, String) == "--output-file\n"
+            @test read(`$executable -c $driver completion-test $path --sim`, String) == ""
+            @test read(`$executable -c $driver completion-test $path --no-sim`, String) == ""
+            @test read(`$executable -c $driver completion-test $path --hid`, String) == ""
         end
     end
 end

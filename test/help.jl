@@ -318,4 +318,23 @@ end
         """
 end
 
+@command struct HelpLongAliases
+    "Output file."
+    @option output_file::String aliases = ("target", "dest") short
+
+    "Dry run."
+    @option dry_run::Bool aliases = ("simulate",)
+end
+
+@testset "Help keeps option names canonical with aliases" begin
+    text = Arguably.help(HelpLongAliases; program = "tool")
+    @test occursin("Usage: tool --output-file <String> [options]", text)
+    @test occursin("-o, --output-file <String>", text)
+    @test occursin("--dry-run / --no-dry-run", text)
+    @test !occursin("--target", text)
+    @test !occursin("--dest", text)
+    @test !occursin("--simulate", text)
+    @test !occursin("--no-simulate", text)
+end
+
 end

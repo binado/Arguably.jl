@@ -45,6 +45,7 @@ struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     field::Symbol
     type::Type
     long::String
+    aliases::Tuple{Vararg{String}}
     short::Union{Nothing, Char}
     description::String
     default::D
@@ -60,6 +61,7 @@ struct FlagSpec{D <: Function} <: ArgumentSpec
     field::Symbol
     long::String
     negated::String
+    aliases::Tuple{Vararg{String}}
     short::Union{Nothing, Char}
     description::String
     default::D
@@ -70,6 +72,24 @@ _kebab_field(field::Symbol) = replace(string(field), '_' => '-')
 _option_name(field::Symbol) = "--" * _kebab_field(field)
 _negated_long(long::AbstractString) = "--no-" * chopprefix(long, "--")
 
+function _normalize_aliases(aliases)
+    aliases isa Union{Tuple, AbstractVector} ||
+        throw(ArgumentError("aliases must be a tuple or vector of strings, got $(repr(aliases))"))
+    normalized = String[]
+    for raw in aliases
+        raw isa AbstractString ||
+            throw(ArgumentError("alias must be a string, got $(repr(raw))"))
+        name = String(raw)
+        occursin(_NAME_PATTERN, name) ||
+            throw(ArgumentError("invalid option alias: $(repr(name))"))
+        option = "--" * name
+        option in normalized &&
+            throw(ArgumentError("duplicate or reserved option $option"))
+        push!(normalized, option)
+    end
+    return Tuple(normalized)
+end
+
 function OptionSpec(
         field::Symbol,
         type::Type,
@@ -77,6 +97,7 @@ function OptionSpec(
         default::D,
         short::Union{Nothing, Char},
         long::String = _option_name(field);
+        aliases = (),
         parser::P = nothing,
         validate::V = nothing,
         value_name::Union{Nothing, String} = nothing,
@@ -88,6 +109,7 @@ function OptionSpec(
         field,
         type,
         long,
+        _normalize_aliases(aliases),
         short,
         description,
         default,
@@ -106,9 +128,19 @@ function FlagSpec(
         default::D,
         short::Union{Nothing, Char},
         long::String = _option_name(field);
+        aliases = (),
         hidden::Bool = false,
     ) where {D <: Function}
-    return FlagSpec{D}(field, long, _negated_long(long), short, description, default, hidden)
+    return FlagSpec{D}(
+        field,
+        long,
+        _negated_long(long),
+        _normalize_aliases(aliases),
+        short,
+        description,
+        default,
+        hidden,
+    )
 end
 
 _label(spec::PositionalSpec) = string(spec.field)
@@ -139,6 +171,7 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
                 spec.field,
                 spec.long,
                 _negated_long(spec.long),
+                spec.aliases,
                 spec.short,
                 spec.description,
                 default,
@@ -158,7 +191,7 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
                 end
                 repeated = _is_repeated(spec)
             else
-                spellings = spec isa FlagSpec ? (spec.long, spec.negated) : (spec.long,)
+                spellings = spec isa FlagSpec ? (spec.long, spec.aliases..., spec.negated) : (spec.long, spec.aliases...)
                 isnothing(spec.short) || (spellings = (spellings..., "-$(spec.short)"))
                 for option in spellings
                     option in option_names && throw(ArgumentError("duplicate or reserved option $option"))

@@ -43,6 +43,14 @@ Arguably.completion_hint(::Type{CompleteDirectories}, ::Val{:directories}) = :di
     @option output_format::CompletionFormat long = "fmt" short
 end
 
+@command struct CompleteLongAliases
+    @positional format::CompletionFormat
+    @positional source::String hint = :file
+    @option kind::CompletionFormat = json aliases = ("fmt", "output-kind") short = 'k'
+    @option destination::String aliases = ("dest",) hint = :directory
+    @option verbose::Bool aliases = ("loud",) short = 'v'
+end
+
 const FIELD_DIR_HINT = :directory
 
 @command struct CompleteFieldHints
@@ -257,6 +265,28 @@ Arguably.completion_hint(::Type{HiddenValueCompletion}, ::Val{:destination}) = :
             @test candidates("tool complete-field-hints src sup path", "path", ["complete-field-hints", "src", "sup", "path"]) == dir_only
             @test candidates("tool complete-field-hints --kind j", "j", ["complete-field-hints", "--kind", "j"]) == ["json"]
             @test candidates("tool complete-formats out j", "j", ["complete-formats", "out", "j"]) == ["json"]
+
+            # Long aliases: value completion and positional tracking in bash and zsh.
+            write(path, Arguably.completion(CompleteLongAliases, shell; program = "tool"))
+            @test candidates("tool --fmt j", "j", ["--fmt", "j"]) == ["json"]
+            @test candidates("tool --output-kind n", "n", ["--output-kind", "n"]) == ["ndjson"]
+            @test candidates("tool --dest path", "path", ["--dest", "path"]) == dir_only
+            @test candidates("tool --fmt json j", "j", ["--fmt", "json", "j"]) == ["json"]
+            @test candidates("tool --fmt=json j", "j", shell === :bash ? ["--fmt", "=", "json", "j"] : ["--fmt=json", "j"]) == ["json"]
+            @test candidates("tool --loud j", "j", ["--loud", "j"]) == ["json"]
+            @test candidates("tool --loud=false j", "j", shell === :bash ? ["--loud", "=", "false", "j"] : ["--loud=false", "j"]) == ["json"]
+            @test Set(candidates("tool --fmt json csv path", "path", ["--fmt", "json", "csv", "path"])) == file_or_dir
+            @test Set(candidates("tool --loud json path", "path", ["--loud", "json", "path"])) == file_or_dir
+            if shell === :bash
+                @test candidates("tool --fmt=j", "j", ["--fmt", "=", "j"]) == ["json"]
+                @test candidates("tool --output-kind=", "", ["--output-kind", "="]) == ["json", "ndjson", "csv"]
+                @test candidates("tool --fmt=j", "--fmt=j", ["--fmt=j"]) == ["--fmt=json"]
+                @test candidates("tool --dest=path", "path", ["--dest", "=", "path"]) == ["path-directory"]
+            else
+                @test candidates("tool --fmt=j", "j", ["--fmt=j"]) == ["inline:--fmt=", "json"]
+                @test candidates("tool --output-kind=", "", ["--output-kind="]) == ["inline:--output-kind=", "json", "ndjson", "csv"]
+                @test candidates("tool --dest=path", "path", ["--dest=path"]) == ["inline:--dest=", "paths:-/-file"]
+            end
         end
     end
 

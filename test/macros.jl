@@ -117,6 +117,8 @@ end
             ("@positional a::Int short", ArgumentError("positional arguments cannot have a short alias")),
             ("@positional a::Int long=\"a\"", ArgumentError("positional arguments cannot have a long name")),
             ("@positional a::Int long", ArgumentError("positional arguments cannot have a long name")),
+            ("@positional a::Int aliases=(\"a\",)", ArgumentError("positional arguments cannot have aliases")),
+            ("@positional a::Int aliases", ArgumentError("positional arguments cannot have aliases")),
             ("@option a::Int short='a' short='b'", ArgumentError("short alias given twice")),
             ("@option(a::Int, short='a', short='b')", ArgumentError("short alias given twice")),
             ("@option a::Bool short='a' short='b'", ArgumentError("short alias given twice")),
@@ -141,6 +143,31 @@ end
             ("@option a::Bool long=\"help\"", ArgumentError("duplicate or reserved option --help")),
             ("@option a::Int long=\"b\"\n@option b::Int", ArgumentError("duplicate or reserved option --b")),
             ("@option a::Bool\n@option b::Int long=\"no-a\"", ArgumentError("duplicate or reserved option --no-a")),
+            ("@option a::Int aliases=(\"b\",)", nothing),
+            ("@option a::Int aliases=(\"b\", \"c\")", nothing),
+            ("@option a::Int aliases=[\"b\", \"c\"]", nothing),
+            ("@option a::Int aliases=()", nothing),
+            ("@option a::Bool aliases=(\"b\",) short", nothing),
+            ("@option a::Int aliases", ArgumentError("aliases requires a value such as aliases=(\"name\",)")),
+            ("@option a::Bool aliases", ArgumentError("aliases requires a value such as aliases=(\"name\",)")),
+            ("@option a::Int aliases=(\"b\",) aliases=(\"c\",)", ArgumentError("aliases given twice")),
+            ("@option a::Bool aliases=(\"b\",) aliases=(\"c\",)", ArgumentError("aliases given twice")),
+            ("@option a::Int aliases=\"key\"", ArgumentError("aliases must be a tuple or vector of strings, got \"key\"")),
+            ("@option a::Int aliases=123", ArgumentError("aliases must be a tuple or vector of strings, got 123")),
+            ("@option a::Int aliases=('a',)", ArgumentError("alias must be a string, got 'a'")),
+            ("@option a::Int aliases=(\"\",)", ArgumentError("invalid option alias: \"\"")),
+            ("@option a::Int aliases=(\"--foo\",)", ArgumentError("invalid option alias: \"--foo\"")),
+            ("@option a::Int aliases=(\"foo_bar\",)", ArgumentError("invalid option alias: \"foo_bar\"")),
+            ("@option a::Int aliases=(\"foo\\nbar\",)", ArgumentError("invalid option alias: \"foo\\nbar\"")),
+            ("@option a::Int aliases=(\"b\", \"b\")", ArgumentError("duplicate or reserved option --b")),
+            ("@option a::Int aliases=(\"a\",)", ArgumentError("duplicate or reserved option --a")),
+            ("@option a::Int long=\"x\" aliases=(\"x\",)", ArgumentError("duplicate or reserved option --x")),
+            ("@option a::Bool aliases=(\"no-a\",)", ArgumentError("duplicate or reserved option --no-a")),
+            ("@option a::Int aliases=(\"help\",)", ArgumentError("duplicate or reserved option --help")),
+            ("@option a::Bool aliases=(\"help\",)", ArgumentError("duplicate or reserved option --help")),
+            ("@option a::Int aliases=(\"b\",)\n@option b::Int", ArgumentError("duplicate or reserved option --b")),
+            ("@option a::Int aliases=(\"x\",)\n@option b::Int aliases=(\"x\",)", ArgumentError("duplicate or reserved option --x")),
+            ("@option a::Bool\n@option b::Int aliases=(\"no-a\",)", ArgumentError("duplicate or reserved option --no-a")),
             ("@option a::Int hidden", nothing),
             ("@option a::Bool hidden", nothing),
             ("@positional a::Int hidden", ArgumentError("positional arguments cannot be hidden")),
@@ -498,6 +525,31 @@ end
     )
     parsed = Arguably.parse(caller.LocalDelimiter, ["--tags=a;b"])
     @test parsed.tags == ["a", "b"]
+end
+
+const MODULE_OPTION_ALIASES = ("out", "dest")
+
+@command struct LongAliasAttributes
+    @option output_file::String aliases = ("key",)
+    @option target_path::String = "a" long = "dest-path" aliases = MODULE_OPTION_ALIASES
+    @option dry_run::Bool aliases = ("simulate", "check") short
+end
+
+@testset "Long alias declarations" begin
+    specs = Arguably._schema(LongAliasAttributes).specs
+    @test specs[1].field === :output_file
+    @test specs[1].long == "--output-file"
+    @test specs[1].aliases == ("--key",)
+
+    @test specs[2].field === :target_path
+    @test specs[2].long == "--dest-path"
+    @test specs[2].aliases == ("--out", "--dest")
+
+    @test specs[3].field === :dry_run
+    @test specs[3].long == "--dry-run"
+    @test specs[3].negated == "--no-dry-run"
+    @test specs[3].aliases == ("--simulate", "--check")
+    @test specs[3].short === 'd'
 end
 
 end

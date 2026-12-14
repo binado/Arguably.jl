@@ -91,6 +91,7 @@ end
     @option name::Type = default short
     @option name::Type = default short='n'
     @option name::Type = default long="custom-name"
+    @option name::Type = default aliases=("alias1", "alias2")
     @option name::AbstractVector{T} required
     @option name::AbstractVector{T} delimiter=','
     @option name::Type = default parser=f validate=pred
@@ -138,6 +139,12 @@ must be an ASCII letter other than `h`, and unique within the command.
 
 A trailing `long="custom-name"` overrides the derived `--name` spelling (and
 `--no-custom-name` for Boolean switches) without changing the Julia field name.
+A trailing `aliases=("alias",)` or `aliases=("alias1", "alias2")` registers
+additional `--alias` spellings for the option without changing the Julia field
+name or help output. For Boolean switches, aliases accept `--alias` and
+`--alias=VALUE` without generating `--no-alias` negative forms. Aliases must
+follow the same naming rules as long option names and must not collide with any
+option, alias, `--help`, or generated `--no-...` flag.
 
 Trailing `parser=f` overrides [`Arguably.parse_value`](@ref) for this field
 (or for each element of a vector field), calling `f(text)` when an argument is
@@ -177,6 +184,8 @@ function _field_attributes(kind, settings)
     short = nothing
     infer_short = false
     long = nothing
+    aliases = ()
+    has_aliases = false
     required = false
     parser = nothing
     has_parser = false
@@ -207,6 +216,12 @@ function _field_attributes(kind, settings)
             value isa String ||
                 throw(ArgumentError("long option name must be a string such as long=\"name\", got $(repr(value))"))
             long = value
+        elseif name === :aliases
+            kind === :positional && throw(ArgumentError("positional arguments cannot have aliases"))
+            has_value || throw(ArgumentError("aliases requires a value such as aliases=(\"name\",)"))
+            has_aliases && throw(ArgumentError("aliases given twice"))
+            aliases = value
+            has_aliases = true
         elseif name === :required
             has_value && throw(ArgumentError("required does not take a value"))
             required && throw(ArgumentError("required given twice"))
@@ -247,7 +262,7 @@ function _field_attributes(kind, settings)
             throw(ArgumentError("unknown field setting: $setting"))
         end
     end
-    return (; short, infer_short, long, required, parser, validate, value_name, hidden, hint, delimiter)
+    return (; short, infer_short, long, aliases, required, parser, validate, value_name, hidden, hint, delimiter)
 end
 
 """
@@ -260,9 +275,10 @@ Declare a command whose fields are marked with one of the following:
 
 A string immediately above a declaration becomes its CLI help text. Options
 accept trailing `short` or `short='x'` settings for a one-letter alias,
-`long="name"` to override the long option name, `required` on vector fields
-to require at least one value, `delimiter=','` on vector options to split each
-supplied value on a `Char`, and bare `hidden` to omit them from help and
+`long="name"` to override the long option name, `aliases=("a", "b")` to add
+long option aliases, `required` on vector fields to require at least one value,
+`delimiter=','` on vector options to split each supplied value on a `Char`, and
+bare `hidden` to omit them from help and
 completion suggestions. Positionals and options also accept trailing
 `parser=f`, `validate=pred`, `value_name="NAME"`, and `hint=:file` settings.
 
@@ -351,6 +367,7 @@ function _struct_command(definition)
         isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
         attrs = _field_attributes(kind, settings)
         short = attrs.short
+        aliases = attrs.aliases
         parser = attrs.parser
         validate = attrs.validate
         value_name = attrs.value_name
@@ -392,7 +409,7 @@ function _struct_command(definition)
             default = has_default ?
                 :(() -> $(declaration.args[2])) :
                 :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter))
         end
         push!(specs.args, spec_expr)
         description = ""

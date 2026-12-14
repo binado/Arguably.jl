@@ -1000,4 +1000,53 @@ end
     )
 end
 
+@command struct LongAliasOptions
+    @option output_file::String aliases = ("out", "dest") short
+    @option tags::Vector{String} aliases = ("tag",)
+    @option dry_run::Bool aliases = ("simulate", "check") short
+end
+
+@testset "Long aliases for named options" begin
+    @test fieldnames(LongAliasOptions) == (:output_file, :tags, :dry_run)
+
+    cmd = Arguably.parse(LongAliasOptions, ["--out", "a.txt", "--tags", "t1", "--tag", "t2", "--tags=t3", "--tag=t4", "--simulate"])
+    @test cmd.output_file == "a.txt"
+    @test cmd.tags == ["t1", "t2", "t3", "t4"]
+    @test cmd.dry_run === true
+
+    cmd2 = Arguably.parse(LongAliasOptions, ["--dest=b.txt", "--check=false"])
+    @test cmd2.output_file == "b.txt"
+    @test cmd2.tags == String[]
+    @test cmd2.dry_run === false
+
+    cmd3 = Arguably.parse(LongAliasOptions, ["--out=c.txt", "--check=1"])
+    @test cmd3.dry_run === true
+
+    cmd4 = Arguably.parse(LongAliasOptions, ["--out=d.txt", "--simulate=0"])
+    @test cmd4.dry_run === false
+
+    for (argv, message) in (
+            (["--output-file", "a", "--out", "b"], "option --out was given twice"),
+            (["--out", "a", "--dest", "b"], "option --dest was given twice"),
+            (["--out", "a", "--output-file", "b"], "option --output-file was given twice"),
+            (["-o", "a", "--out", "b"], "option --out was given twice"),
+            (["--out", "a", "--simulate", "--no-dry-run"], "option --dry-run and --no-dry-run conflict"),
+            (["--out", "a", "--no-dry-run", "--simulate"], "option --dry-run and --no-dry-run conflict"),
+            (["--out", "a", "--simulate", "--dry-run"], "option --dry-run was given twice"),
+            (["--out", "a", "--dry-run", "--simulate"], "option --simulate was given twice"),
+            (["--out", "a", "--simulate", "--dry-run=false"], "conflicting values for option --dry-run"),
+            (["--out", "a", "--simulate", "--check=false"], "conflicting values for option --dry-run"),
+            (["--out", "a", "--simulate=false", "--no-dry-run"], "option --no-dry-run was given twice"),
+            (["--out", "a", "--no-simulate"], "unknown option --no-simulate"),
+        )
+        err = try
+            Arguably.parse(LongAliasOptions, argv)
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
+end
+
 end
