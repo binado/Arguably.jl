@@ -68,11 +68,15 @@ Arguably rejects an option or flag given more than once instead of letting the
 last occurrence win, so a command line cannot silently override itself. A
 repeated option such as `--height 2 --height 3` fails with
 `option --height was given twice`. For a flag declared as `@flag push::Bool`,
-`--push --no-push` and `--no-push --push` fail with
-`option --push and --no-push conflict`, while `--push --push` reports
-`option --push was given twice`. `--height=2` counts the same as `--height 2`.
-A wrapper script that sets a default for a flag therefore cannot be overridden
-by passing the opposite spelling.
+the positive spelling also accepts an attached Boolean value (`--push=true`,
+`--push=false`, `--push=1`, `--push=0`), while `--push` never consumes the next
+argument and `--no-push` does not take a value. `--push --no-push` and
+`--no-push --push` fail with `option --push and --no-push conflict`,
+`--push --push=false` fails with `conflicting values for option --push`, and
+repeating the same effective value (such as `--push --push` or
+`--push=false --no-push`) reports `was given twice`. `--height=2` counts the
+same as `--height 2`. A wrapper script that sets a default for a flag therefore
+cannot be overridden by passing the opposite spelling.
 
 The exception is an option declared as a `Vector`, which collects every
 occurrence; see [Repeat an option](@ref).

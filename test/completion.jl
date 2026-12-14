@@ -32,6 +32,11 @@ end
 
 @subcommands ShortTool "flag" => ShortFlag "option" => ShortOption
 
+@command struct FlagPositional
+    @positional format::OutputFormat
+    @flag verbose::Bool
+end
+
 struct NotACommand
     x::Int
 end
@@ -54,6 +59,8 @@ end
         (["export", "--o"], ["--output-file"]),
         (["inspect", "--retries", ""], String[]),
         (["inspect", "--retries=3", "--v"], ["--verbose"]),
+        (["inspect", "--verbose=false", "--r"], ["--retries"]),
+        (["inspect", "--verbose=false", ""], ["-h", "--help", "--retries", "--verbose", "--no-verbose"]),
         (["inspect", "--retries", "3", "--v"], ["--verbose"]),
         (["inspect", "--", "--v"], String[]),
         (["inspect", "--help", ""], String[]),
@@ -101,6 +108,9 @@ end
                     ("tool export --output-file= -- --h", ["export", "--output-file", "=", "--", "--h"], ""),
                     ("tool export --output-file = --h", ["export", "--output-file", "=", "--h"], "--help\n"),
                     ("tool export --output-file=--h", ["export", "--output-file", "=", "--h"], ""),
+                    ("tool inspect --verbose=false --r", ["inspect", "--verbose", "=", "false", "--r"], "--retries\n"),
+                    ("tool inspect --verbose= --h", ["inspect", "--verbose", "=", "--h"], "--help\n"),
+                    ("tool inspect --verbose=", ["inspect", "--verbose", "="], ""),
                 )
                 for (line, words, expected) in split_cases
                     cmd = `$executable -c $driver completion-test $path $words`
@@ -126,6 +136,21 @@ end
             Arguably.completion(io, Inspect, shell; program = "tool")
             flush(io)
             @test read(`$executable -c $driver completion-test $path --re`, String) == "--retries\n"
+        end
+        # Attached Boolean value on a flag must not consume the next word or advance position.
+        mktemp() do path, io
+            Arguably.completion(io, FlagPositional, shell; program = "tool")
+            flush(io)
+            for (words, expected) in (
+                    (["--verbose=false", ""], ["json", "csv"]),
+                    (["--verbose=false", "json", ""], ["-h", "--help", "--verbose", "--no-verbose"]),
+                )
+                @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
+            end
+            if shell === :bash
+                cmd = `$executable -c $driver completion-test $path --verbose = false ""`
+                @test read(addenv(cmd, "COMP_LINE_TEST" => "tool --verbose=false "), String) == "json\ncsv\n"
+            end
         end
     end
 end

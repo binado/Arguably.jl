@@ -92,11 +92,15 @@ end
     @flag name::Bool = default short='n'
 
 Mark a Boolean switch inside an [`@command`](@ref) struct, set with `--name` and
-cleared with `--no-name`. The default is `false` unless specified.
+cleared with `--no-name`. The default is `false` unless specified. The positive
+spelling also accepts an attached Boolean value (`--name=true`, `--name=false`,
+`--name=1`, `--name=0`), while `--name` never consumes the following argument and
+`--no-name` does not take a value.
 
-Each flag may be given at most once. Combining `--name` with `--no-name`, in either
-order, is reported as a conflict, and repeating either spelling is reported as given
-twice. Arguably deliberately does not let the last occurrence win.
+Each flag may be given at most once. Giving opposite values (such as `--name` with
+`--no-name`, or `--name --name=false`) is reported as a conflict, and repeating the
+same effective value is reported as given twice. Arguably deliberately does not
+let the last occurrence win.
 
 A trailing `short='n'` also sets the flag with `-n`; there is no short form that
 clears it. Short flags can be bundled, as in `-nq`, and the last letter of a bundle
