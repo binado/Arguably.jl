@@ -79,15 +79,13 @@ last occurrence win, so a command line cannot silently override itself. A
 repeated option such as `--height 2 --height 3` fails with
 `option --height was given twice`. For a Boolean switch declared as
 `@option push::Bool` (including `Bool` type aliases), it defaults to `false`
-unless specified, the positive spelling also accepts an attached Boolean value
-(`--push=true`, `--push=false`, `--push=1`, `--push=0`), `--push` never
-consumes the next argument, and `--no-push` does not take a value.
-Space-separated Boolean values such as `--push false` are not accepted on
-switches; use `--push=false` or `--no-push` instead. `--push --no-push` and
-`--no-push --push` fail with `option --push and --no-push conflict`,
-`--push --push=false` fails with `conflicting values for option --push`, and
-repeating the same effective value (such as `--push --push` or
-`--push=false --no-push`) reports `was given twice`. `--height=2` counts the
+unless specified, `--push` never consumes the next argument, and a switch never
+takes a value: `--push=true`, `--push=0` and `-p=1` fail with
+`flag --push does not take a value`. Space-separated Boolean values such as
+`--push false` are not accepted either; use `--push` or `--no-push`.
+`--push --no-push` and `--no-push --push` fail with
+`option --push and --no-push conflict`, and repeating a spelling (such as
+`--push --push`) reports `was given twice`. `--height=2` counts the
 same as `--height 2`. A wrapper script that sets a default for a flag therefore
 cannot be overridden by passing the opposite spelling.
 
@@ -126,18 +124,14 @@ print(Arguably.help(Fetch))
 ```
 
 An option accepts its value as the next argument, `-o out.txt`, or attached,
-`-oout.txt`. Short flags can be bundled, so `-vq` means `-v -q`, and the last
+`-oout.txt`. One `=` right after the letter is dropped, so `-o=out.txt` gives
+`out.txt`, while `-o==x` gives `=x` and `-o=` gives an empty value. Short flags can be bundled, so `-vq` means `-v -q`, and the last
 letter of a bundle may take a value, as in `-vo out.txt` or `-voout.txt`. A flag
 has no short form that clears it; use `--no-verbose` for that.
 
-If the next argument starts with `--` or a recognized short alias, the parser
-reports a missing value. For example, `--output -v` and `-o -vq` both leave
-`--output` without a value. To pass the literal string `-v`, use `--output=-v`
-or `-o-v`.
-
 An alias must be an ASCII letter other than `h`, which is reserved for help, and
-unique within its command. Digits are not allowed, so negative numbers such as
-`-1` remain positionals and values. Each subcommand has its own aliases. The
+unique within its command. Digits are not allowed, so a short alias never
+collides with a negative number. Each subcommand has its own aliases. The
 rules in [Give each option once](@ref) apply whichever spelling is used, so
 `-v --no-verbose` is a conflict and diagnostics name the long spelling. A
 `Vector` option with an alias collects `-t a -t b` and `-ta -tb` alike.
@@ -145,9 +139,30 @@ rules in [Give each option once](@ref) apply whichever spelling is used, so
 Long aliases declared with `aliases=("...",)` follow the same naming rules and
 uniqueness checks as `long="name"`, including collisions with `--help` and
 generated `--no-...` flags. For Boolean switches, a long alias accepts `--alias`
-and `--alias=VALUE` without generating `--no-alias`. Help output continues to
+without generating `--no-alias`. Help output continues to
 show only the canonical spelling, while shell completion recognizes long aliases
 when completing option values.
+
+## Values that start with `-`
+
+An argument that starts with `-` is read as an option, as in clap. After a
+value-taking option:
+
+| Next argument | Result |
+|:--|:--|
+| a plain value, or `-` | the value |
+| a declared option, `-h`, `--help`, `--` or the end of the arguments | `missing value for --output` |
+| an undeclared option such as `-x` | `unknown option -x; use --output=-x to pass it as a value` |
+| a negative number such as `-5` | the value if the field has `allow_negative`, else `unexpected argument -5 for --output; use --output=-5` |
+
+Attached forms take their text verbatim, so `--output=-x`, `-o-x` and `-o-5`
+always work. A negative number is `-` followed by digits with an optional
+fraction and exponent (`-3`, `-.5`, `-1e-3`); a token such as `-1abc` is an
+unknown option. Add bare `allow_negative` to an option or positional to accept
+negative numbers there, as in `@option offset::Int = 0 allow_negative` or
+`@positional delta::Float64 allow_negative`. It cannot be used on Boolean
+switches. For any other dash-led positional, put `--` first: everything after
+`--` is a value.
 
 ## Limit an argument to named choices
 
@@ -369,14 +384,13 @@ When upgrading from Arguably `0.3.0`:
    @option verbose::Bool
    ```
 
-2. **Pass explicit switch values with `=` or `--no-...`:**
+2. **Turn a switch off with `--no-...`:**
 
    ```sh
    # Before, with a value-taking @option verbose::Bool
    my-cli --verbose false
 
    # After
-   my-cli --verbose=false
    my-cli --no-verbose
    ```
 

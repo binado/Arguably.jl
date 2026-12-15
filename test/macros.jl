@@ -429,7 +429,7 @@ end
 
     parsed = Arguably.parse(
         InferredSwitches,
-        ["false", "--plain", "--aliased=1", "--no-base-bool", "--core-bool=true", "--maybe", "true", "--flags", "true", "--flags", "false"],
+        ["false", "--plain", "--aliased", "--no-base-bool", "--core-bool", "--maybe", "true", "--flags", "true", "--flags", "false"],
     )
     @test parsed.flag === false
     @test parsed.plain === true
@@ -525,6 +525,44 @@ end
     )
     parsed = Arguably.parse(caller.LocalDelimiter, ["--tags=a;b"])
     @test parsed.tags == ["a", "b"]
+end
+
+@testset "allow_negative declarations" begin
+    function declaration_error(fields)
+        code = "using Arguably; @command struct BadNegative\n$fields\nend"
+        return try
+            Core.eval(Module(), Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+
+    @test declaration_error("@option a::Int allow_negative") === nothing
+    @test declaration_error("@positional a::Int allow_negative") === nothing
+    @test declaration_error("@option a::Int allow_negative=true") ==
+        ArgumentError("allow_negative does not take a value; write allow_negative without =")
+    @test declaration_error("@option a::Int allow_negative allow_negative") ==
+        ArgumentError("allow_negative given twice")
+    @test declaration_error("@option a::Bool allow_negative") ==
+        ArgumentError("Boolean switches cannot allow negative numbers")
+
+    caller = Module()
+    Core.eval(caller, :(using Arguably))
+    Core.eval(
+        caller, quote
+            @command struct Negatives
+                @positional p::Int allow_negative
+                @option n::Int = 0 allow_negative
+                @option m::Int = 0
+            end
+        end
+    )
+    @test all(spec -> spec.allow_negative, Arguably.command_spec(caller.Negatives)[1:2])
+    @test !Arguably.command_spec(caller.Negatives)[3].allow_negative
+    parsed = Arguably.parse(caller.Negatives, ["-4", "--n", "-5"])
+    @test (parsed.p, parsed.n, parsed.m) == (-4, -5, 0)
+    @test_throws "unexpected argument -5 for --m; use --m=-5" Arguably.parse(caller.Negatives, ["1", "--m", "-5"])
 end
 
 const MODULE_OPTION_ALIASES = ("out", "dest")

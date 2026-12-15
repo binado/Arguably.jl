@@ -64,7 +64,7 @@ end
 end
 
 @testset "Epic #35 integrated Copy command" begin
-    cmd = Arguably.parse(Copy, ["src", "-H", "example.org", "--exclude=a,b", "--exclude", "c", "--verbose=false"])
+    cmd = Arguably.parse(Copy, ["src", "-H", "example.org", "--exclude=a,b", "--exclude", "c", "--no-verbose"])
     @test cmd.source == "src"
     @test cmd.destination == "."
     @test cmd.host == "example.org"
@@ -200,7 +200,7 @@ end
         err
     end
     @test err_attached isa Arguably.CLIError
-    @test err_attached.message == "conflicting values for option --custom"
+    @test err_attached.message == "flag --custom does not take a value"
 
     err_repeat = try
         Arguably.parse(RenamedBoolConflict, ["--pretend", "--custom"])

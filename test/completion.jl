@@ -83,8 +83,8 @@ end
         (["export", "--o"], ["--output-file"]),
         (["inspect", "--retries", ""], String[]),
         (["inspect", "--retries=3", "--v"], ["--verbose"]),
-        (["inspect", "--verbose=false", "--r"], ["--retries"]),
-        (["inspect", "--verbose=false", ""], ["-h", "--help", "--retries", "--verbose", "--no-verbose"]),
+        (["inspect", "--no-verbose", "--r"], ["--retries"]),
+        (["inspect", "--no-verbose", ""], ["-h", "--help", "--retries", "--verbose", "--no-verbose"]),
         (["inspect", "--retries", "3", "--v"], ["--verbose"]),
         (["inspect", "--", "--v"], String[]),
         (["inspect", "--help", ""], String[]),
@@ -132,7 +132,7 @@ end
                     ("tool export --output-file= -- --h", ["export", "--output-file", "=", "--", "--h"], ""),
                     ("tool export --output-file = --h", ["export", "--output-file", "=", "--h"], "--help\n"),
                     ("tool export --output-file=--h", ["export", "--output-file", "=", "--h"], ""),
-                    ("tool inspect --verbose=false --r", ["inspect", "--verbose", "=", "false", "--r"], "--retries\n"),
+                    ("tool inspect --no-verbose --r", ["inspect", "--no-verbose", "--r"], "--retries\n"),
                     ("tool inspect --verbose= --h", ["inspect", "--verbose", "=", "--h"], "--help\n"),
                     ("tool inspect --verbose=", ["inspect", "--verbose", "="], ""),
                 )
@@ -152,6 +152,9 @@ end
                     (["option", "-"], ["-h", "--help", "-v", "--version"]),
                     (["option", "-v", ""], ["json", "csv"]),
                     (["option", "-v", "json", "-"], ["-h", "--help", "-v", "--version"]),
+                    (["option", "-vj"], shell === :bash ? ["-vjson"] : ["json"]),
+                    (["option", "-v=j"], shell === :bash ? ["-v=json"] : ["json"]),
+                    (["option", "-v="], shell === :bash ? ["-v=json", "-v=csv"] : ["json", "csv"]),
                 )
                 @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
             end
@@ -166,8 +169,8 @@ end
             Arguably.completion(io, FlagPositional, shell; program = "tool")
             flush(io)
             for (words, expected) in (
-                    (["--verbose=false", ""], ["json", "csv"]),
-                    (["--verbose=false", "json", ""], ["-h", "--help", "--verbose", "--no-verbose"]),
+                    (["--no-verbose", ""], ["json", "csv"]),
+                    (["--no-verbose", "json", ""], ["-h", "--help", "--verbose", "--no-verbose"]),
                 )
                 @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
             end

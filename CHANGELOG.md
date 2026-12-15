@@ -17,17 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `parser=f` and `validate=pred` for field-level conversion and validation.
   - `value_name="NAME"` to customize help placeholders, and `hidden` on `@option` to omit options and switches from help and shell completion suggestions.
   - `hint=:file`, `hint=:directory`, and `hint=:none` on `@positional` and `@option` for static shell completion hints.
-- Attached Boolean values on switches (`--flag=true`, `--flag=false`, `--flag=1`, `--flag=0`).
+- Bare `allow_negative` on `@positional` and `@option` to accept negative numbers such as `-3`, `-.5` or `1e-3` as values, modelled on clap's `allow_negative_numbers`. It is not allowed on Boolean switches.
 - Positional defaults (`@positional name::Type = default`) in both struct and function commands.
+
+### Fixed
+
+- `-o=x` passes `x` to the option instead of `=x`, matching clap. `-o==x` passes `=x` and `-o=` passes an empty value.
 
 ### Changed
 
 - **Breaking:** Removed `@flag`. Declare Boolean switches with `@option name::Bool` (including `Bool` type aliases), which defaults to `false` unless a default is given.
   - Before: `@flag verbose::Bool`
   - After: `@option verbose::Bool`
-- **Breaking:** `--verbose false` now enables the switch and leaves `false` for positional parsing. Pass `--verbose=false` or `--no-verbose` instead. (`Union{Nothing, Bool}`, `Vector{Bool}`, and positional `Bool` arguments still take explicit values.)
+- **Breaking:** `--verbose false` now enables the switch and leaves `false` for positional parsing. Pass `--no-verbose` instead. (`Union{Nothing, Bool}`, `Vector{Bool}`, and positional `Bool` arguments still take explicit values.)
   - Before: `my-cli --verbose false`
-  - After: `my-cli --verbose=false` or `my-cli --no-verbose`
+  - After: `my-cli --no-verbose`
+- **Breaking:** Option parsing follows clap more closely, so some input that was accepted is now an error.
+  - Switches reject attached values: `--verbose=true`, `--verbose=false`, `--verbose=1`, `--verbose=0` and `-v=1` fail with `flag --verbose does not take a value`. Use `--verbose` or `--no-verbose`. The `conflicting values for option` message is gone.
+  - A value or positional that starts with `-` and is a negative number needs `allow_negative` on its field, or `--` for a positional. Before: `--retries -2` and a positional `-3` were accepted. After: `--retries=-2`, `--retries -2` with `@option retries::Int allow_negative`, or `-- -3`. A token such as `-1abc` is an unknown option.
+  - An undeclared dash token after a value-taking option is an error instead of its value. `--out -x` fails with `unknown option -x; use --out=-x to pass it as a value`, and `--out --nope` fails with `unknown option --nope`. Attached forms (`--out=-x`, `-o-x`) still take their text verbatim.
 - **Breaking:** `Union{Nothing, T}` positionals and options without an explicit default now default to `nothing` instead of being required.
   - Before: `@positional dest::Union{Nothing, String}` required an argument.
   - After: `@positional dest::Union{Nothing, String}` is optional and defaults to `nothing`.

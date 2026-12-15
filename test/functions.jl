@@ -40,15 +40,13 @@ end
     @test copy_files(copy) == ("a", "b", 10, false)
     @test echo(Arguably.parse(Echo, ["hello"])) == "hello"
 
-    @test Arguably.parse(Sync, ["here", "--push=true"]).push === true
-    @test Arguably.parse(Sync, ["here", "--push=false"]).push === false
-    @test Arguably.parse(Sync, ["here", "--push=1"]).push === true
-    @test Arguably.parse(Sync, ["here", "--push=0"]).push === false
+    @test Arguably.parse(Sync, ["here", "--push"]).push === true
+    @test Arguably.parse(Sync, ["here", "--no-push"]).push === false
+    @test_throws "flag --push does not take a value" Arguably.parse(Sync, ["here", "--push=true"])
+    @test_throws "flag --push does not take a value" Arguably.parse(Sync, ["here", "--push=0"])
     @test_throws "flag --no-push does not take a value" Arguably.parse(Sync, ["here", "--no-push=false"])
-    @test_throws "conflicting values for option --push" Arguably.parse(Sync, ["here", "--push", "--push=false"])
-    @test_throws "option --push was given twice" Arguably.parse(Sync, ["here", "--push", "--push=true"])
-    @test_throws "option --push was given twice" Arguably.parse(Sync, ["here", "--no-push", "--push=false"])
-    @test_throws "option --push and --no-push conflict" Arguably.parse(Sync, ["here", "--push=true", "--no-push"])
+    @test_throws "option --push was given twice" Arguably.parse(Sync, ["here", "--push", "--push"])
+    @test_throws "option --push and --no-push conflict" Arguably.parse(Sync, ["here", "--push", "--no-push"])
 end
 
 const Switch = Bool

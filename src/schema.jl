@@ -24,6 +24,7 @@ struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     validate::V
     value_name::Union{Nothing, String}
     hint::Union{Nothing, Symbol}
+    allow_negative::Bool
 end
 
 function PositionalSpec(
@@ -35,9 +36,10 @@ function PositionalSpec(
         validate::V = nothing,
         value_name::Union{Nothing, String} = nothing,
         hint = nothing,
+        allow_negative::Bool = false,
     ) where {D <: Union{Nothing, Function}, P, V}
     return PositionalSpec{D, P, V}(
-        field, type, description, default, parser, validate, value_name, _check_completion_hint(hint)
+        field, type, description, default, parser, validate, value_name, _check_completion_hint(hint), allow_negative
     )
 end
 
@@ -55,6 +57,7 @@ struct OptionSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     hidden::Bool
     hint::Union{Nothing, Symbol}
     delimiter::Union{Nothing, Char}
+    allow_negative::Bool
 end
 
 struct FlagSpec{D <: Function} <: ArgumentSpec
@@ -104,6 +107,7 @@ function OptionSpec(
         hidden::Bool = false,
         hint = nothing,
         delimiter = nothing,
+        allow_negative::Bool = false,
     ) where {D <: Union{Nothing, Function}, P, V}
     return OptionSpec{D, P, V}(
         field,
@@ -119,6 +123,7 @@ function OptionSpec(
         hidden,
         _check_completion_hint(hint),
         _check_delimiter(delimiter, type),
+        allow_negative,
     )
 end
 
@@ -127,6 +132,7 @@ function FlagSpec(spec::OptionSpec)
     isnothing(spec.validate) || throw(ArgumentError("Boolean switches cannot have a validation predicate"))
     isnothing(spec.value_name) || throw(ArgumentError("Boolean switches cannot have a value_name"))
     isnothing(spec.hint) || throw(ArgumentError("Boolean switches cannot have a completion hint"))
+    spec.allow_negative && throw(ArgumentError("Boolean switches cannot allow negative numbers"))
     default = something(spec.default, () -> false)
     return FlagSpec(
         spec.field,

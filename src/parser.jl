@@ -78,14 +78,10 @@ function _parse_schema(schema::GroupSchema, argv, program)
 end
 
 # Reject a second occurrence of an option slot. `name` is the spelling just read;
-# a flag set one way and then the other is a conflict rather than a repeat.
-function _throw_repeated(spec::FlagSpec, previous, previous_name, resolved, name)
-    if previous != resolved
-        if previous_name == spec.negated || name == spec.negated
-            throw(CLIError("option $(spec.long) and $(spec.negated) conflict"))
-        end
-        throw(CLIError("conflicting values for option $(spec.long)"))
-    end
+# a switch set one way and then the other is a conflict rather than a repeat.
+function _throw_repeated(spec::FlagSpec, previous, resolved, name)
+    previous != resolved &&
+        throw(CLIError("option $(spec.long) and $(spec.negated) conflict"))
     throw(CLIError("option $name was given twice"))
 end
 
@@ -108,8 +104,13 @@ function _expand_short(arg, shorts)
             push!(tokens, "-h")
             break
         end
+        if !isempty(rest) && startswith(rest, '=') && !takes_value
+            throw(CLIError("flag $name does not take a value"))
+        end
         if takes_value && !isempty(rest)
-            push!(tokens, "$name=$rest")
+            # One leading `=` separates the value, as in `-o=x`; `-o==x` gives `=x`.
+            value = startswith(rest, '=') ? SubString(rest, nextind(rest, 1)) : rest
+            push!(tokens, "$name=$value")
             break
         end
         push!(tokens, name)
@@ -117,15 +118,34 @@ function _expand_short(arg, shorts)
     return tokens
 end
 
+const _NEGATIVE_NUMBER = r"^-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z"
+
 function _token_kind(arg, shorts)
     (!startswith(arg, '-') || arg == "-") && return :value
     arg == "--" && return :stop
     arg in ("-h", "--help") && return :help
     startswith(arg, "--") && return :long
     haskey(shorts, arg[2]) && return :short
-    occursin(r"^-(?:\d|\.\d)", arg) && return :value
-    # An undeclared short spelling can be a separate value, but not a positional.
+    occursin(_NEGATIVE_NUMBER, arg) && return :number
     return :unknown_short
+end
+
+# Read the value after a value-taking option from `args[i]`, which must exist as a
+# plain value, `-`, or (with `allow_negative`) a negative number.
+function _option_value(args, i, spec, name, shorts, options)
+    i <= length(args) || throw(CLIError("missing value for $name"))
+    arg = args[i]
+    kind = _token_kind(arg, shorts)
+    kind === :value && return arg
+    if kind === :number
+        spec.allow_negative && return arg
+        throw(CLIError("unexpected argument $arg for $name; use $name=$arg"))
+    elseif kind === :unknown_short
+        throw(CLIError("unknown option $arg; use $name=$arg to pass it as a value"))
+    elseif kind === :long && !haskey(options, first(split(arg, '='; limit = 2)))
+        throw(CLIError("unknown option $(first(split(arg, '='; limit = 2)))"))
+    end
+    throw(CLIError("missing value for $name"))
 end
 
 function _parse_schema(schema::CommandSchema, argv, program)
@@ -143,7 +163,6 @@ function _parse_schema(schema::CommandSchema, argv, program)
         spec isa FlagSpec && (options[spec.negated] = (idx, false))
     end
     values = Vector{Any}(undef, length(specs))
-    seen_names = Vector{String}(undef, length(specs))
     args = collect(argv)
     next_positional = 1
     stop_options = false
@@ -165,16 +184,9 @@ function _parse_schema(schema::CommandSchema, argv, program)
             idx != 0 || throw(CLIError("unknown option $name"))
             spec = specs[idx]
             if spec isa FlagSpec
-                resolved = if length(pieces) == 2
-                    flag_value || throw(CLIError("flag $name does not take a value"))
-                    _convert_argument(Bool, last(pieces), name)
-                else
-                    flag_value
-                end
-                isassigned(values, idx) &&
-                    _throw_repeated(spec, values[idx], seen_names[idx], resolved, name)
-                values[idx] = resolved
-                seen_names[idx] = name
+                length(pieces) == 2 && throw(CLIError("flag $name does not take a value"))
+                isassigned(values, idx) && _throw_repeated(spec, values[idx], flag_value, name)
+                values[idx] = flag_value
             else
                 repeated = _is_repeated(spec)
                 !repeated && isassigned(values, idx) && _throw_repeated(spec, name)
@@ -182,10 +194,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
                     last(pieces)
                 else
                     i += 1
-                    if i > length(args) || _token_kind(args[i], shorts) ∉ (:value, :unknown_short)
-                        throw(CLIError("missing value for $name"))
-                    end
-                    args[i]
+                    _option_value(args, i, spec, name, shorts, options)
                 end
                 if repeated
                     _push_argument!(values, idx, spec, value, name)
@@ -199,6 +208,8 @@ function _parse_schema(schema::CommandSchema, argv, program)
             next_positional <= length(positional) || throw(CLIError("unexpected argument $(repr(arg))"))
             idx = positional[next_positional]
             spec = specs[idx]
+            kind === :number && !spec.allow_negative &&
+                throw(CLIError("unexpected argument $arg; use -- before a positional starting with -"))
             if _is_repeated(spec)
                 _push_argument!(values, idx, spec, arg, _label(spec))
             else
