@@ -221,9 +221,12 @@ end
 # nullable scalar `Union{Nothing, T}` (excluding `Any` and `Nothing`) defaults
 # to `nothing`. The field type is only known once the declaration is evaluated,
 # so this is called from the generated `CommandSchema`.
-_implicit_default(::Type) = nothing
-_implicit_default(::Type{Nothing}) = nothing
-_implicit_default(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? nothing : () -> nothing
+function _implicit_default(T::Type)
+    inner = Base.nonnothingtype(T)
+    inner === Union{} && return nothing
+    inner === T && return nothing
+    return () -> nothing
+end
 _implicit_default(::Type{V}) where {V <: AbstractVector} = () -> eltype(V)[]
 
 function _resolve_default(::Type{T}, required::Bool) where {T}
@@ -281,23 +284,27 @@ the names in `[possible values: ...]`. A value's own description is not
 available: `choices` returns names only, so help does not render clap's
 per-value `Possible values:` list.
 """
-choices(::Type) = ()
+function choices(T::Type)
+    inner = Base.nonnothingtype(T)
+    inner === Union{} && return ()
+    inner === T && return ()
+    return choices(inner)
+end
 choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances(T)) : ()
-# `Union{Nothing, Any}` is `Any`, so these methods also match `Any` with `T = Any`.
-# `Nothing <: T` detects that case, where there is no narrower type to forward to.
-choices(::Type{Union{Nothing, T}}) where {T} = Nothing <: T ? () : choices(T)
 
 # An `AbstractVector{T}` argument is repeatable and lists the choices of `T`.
 choices(::Type{V}) where {V <: AbstractVector} = choices(eltype(V))
 
-_field_choices(T, parser) = isnothing(parser) ? choices(T) : ()
+_field_choices(T::Type, parser) = isnothing(parser) ? choices(T) : ()
 _field_choices(spec) = _field_choices(spec.type, spec.parser)
 
 _format_choices(accepted) = join(map(repr, accepted), ", ")
 
 # The type a value is parsed as: an optional `Union{Nothing, T}` field takes a `T`.
-_value_type(::Type{T}) where {T} = T
-_value_type(::Type{Union{Nothing, T}}) where {T} = T
+function _value_type(T::Type)
+    inner = Base.nonnothingtype(T)
+    return inner === Union{} ? T : inner
+end
 
 """
     Arguably.parse_value(T, text)
@@ -314,15 +321,19 @@ command definition rather than in the user's input.
 """
 parse_value(::Type{String}, text::AbstractString) = String(text)
 parse_value(::Type{Symbol}, text::AbstractString) = Symbol(text)
-parse_value(::Type{Union{Nothing, T}}, text::AbstractString) where {T} =
-    Nothing <: T ? _parse_with_base(T, text) : parse_value(T, text)
 
 function parse_value(::Type{Char}, text::AbstractString)
     length(text) == 1 || throw(ArgumentError("expected a single character"))
     return only(text)
 end
 
-parse_value(::Type{T}, text::AbstractString) where {T} = _parse_with_base(T, text)
+function parse_value(::Type{T}, text::AbstractString) where {T}
+    inner = Base.nonnothingtype(T)
+    if inner !== T && inner !== Union{}
+        return parse_value(inner, text)
+    end
+    return _parse_with_base(T, text)
+end
 
 function _parse_with_base(::Type{T}, text) where {T}
     hasmethod(Base.parse, Tuple{Type{T}, typeof(text)}) ||

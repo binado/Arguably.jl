@@ -4,7 +4,7 @@ struct _HelpTarget{S <: CLISchema}
     long::Bool
 end
 
-function _convert_argument(T, text, label, parser = nothing)
+function _convert_argument(T::Type, text::AbstractString, label, parser = nothing)
     try
         return isnothing(parser) ? parse_value(T, text) : parser(text)
     catch err
@@ -12,7 +12,7 @@ function _convert_argument(T, text, label, parser = nothing)
         # a `parse_value` or `parser` method, which should not be reported as bad user input.
         err isa Union{ArgumentError, DomainError, InexactError, OverflowError} || rethrow()
         accepted = _field_choices(T, parser)
-        expected = isempty(accepted) ? string(_value_type(T)) : "one of: " * _format_choices(accepted)
+        expected = isempty(accepted) ? string(_value_type(T)) : "one of: $(_format_choices(accepted))"
         throw(CLIError("invalid value $(repr(text)) for $label (expected $expected)"))
     end
 end
@@ -120,7 +120,7 @@ end
 
 const _NEGATIVE_NUMBER = r"^-(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z"
 
-function _token_kind(arg, shorts)
+function _token_kind(arg::AbstractString, shorts::AbstractDict)
     (!startswith(arg, '-') || arg == "-") && return :value
     arg == "--" && return :stop
     arg in ("-h", "--help") && return :help
