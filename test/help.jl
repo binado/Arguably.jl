@@ -83,7 +83,7 @@ end
 
 @testset "Help formatting" begin
     help = Arguably.help(Inspect; program = "tool inspect")
-    @test occursin("Usage: tool inspect [options] <catalog> <scale>", help)
+    @test occursin("Usage: tool inspect [OPTIONS] <catalog> <scale>", help)
     @test occursin("Inspect a simulated catalog.", help)
     @test occursin("Catalog identifier.", help)
     @test occursin("Number of attempts.", help)
@@ -91,42 +91,45 @@ end
     @test !occursin("No documentation found", required_help)
     @test startswith(required_help, "Usage: required --output-file <String>\n")
     publish_help = Arguably.help(Publish)
-    @test startswith(publish_help, "Usage: publish [options] --destination <String> <file>\n")
-    @test occursin("  -d, --destination <String>  Where to publish. (required)", publish_help)
+    @test startswith(publish_help, "Usage: publish [OPTIONS] --destination <String> <file>\n")
+    @test occursin("  -d, --destination <String>\n          Where to publish.\n", publish_help)
+    @test !occursin("(required)", publish_help)
 
     fetch_help = Arguably.help(Fetch)
-    @test occursin("\n  -o, --output <String>  Write output to a file.\n", fetch_help)
-    @test occursin("\n  -v, --verbose / --no-verbose  Print progress.\n", fetch_help)
-    @test occursin("\n  -q, --quiet / --no-quiet  \n", fetch_help)
-    @test occursin("\n  --retries <Int64>  Number of attempts.\n", fetch_help)
-    @test occursin("\n  -t, --tags <String>...  Tags to attach.\n", fetch_help)
-    @test occursin("\n  -h, --help  Show this help.\n", fetch_help)
+    @test occursin("\n  -o, --output <String>\n          Write output to a file.\n", fetch_help)
+    @test occursin("\n  -v, --verbose / --no-verbose\n          Print progress.\n", fetch_help)
+    @test occursin("\n  -q, --quiet / --no-quiet\n", fetch_help)
+    @test occursin("\n  --retries <$(Int)>\n          Number of attempts.\n", fetch_help)
+    @test occursin("\n  -t, --tags <String>...\n          Tags to attach.\n", fetch_help)
+    @test occursin("\n  -h, --help\n          Print help (see a summary with '-h')\n", fetch_help)
 
     group_help = Arguably.help(CatalogTool)
-    @test occursin("Usage: catalog-tool <command> [arguments]", group_help)
+    @test occursin("Usage: catalog-tool [OPTIONS]\n       catalog-tool <COMMAND>", group_help)
     @test occursin("Manage simulated catalogs.", group_help)
     @test occursin("Inspect a simulated catalog.", group_help)
     @test occursin("Export catalog data.", group_help)
-    @test findfirst("  inspect  ", group_help) < findfirst("  export-catalog  ", group_help)
+    @test findfirst("  inspect", group_help) < findfirst("  export-catalog", group_help)
 
     reversed_help = Arguably.help(ReversedTool)
-    @test findfirst("  export-catalog  ", reversed_help) < findfirst("  inspect  ", reversed_help)
+    @test findfirst("  export-catalog", reversed_help) < findfirst("  inspect", reversed_help)
 
     help_default_calls[] = 0
     copy_help = Arguably.help(CopyOptional)
     @test help_default_calls[] == 0
     @test startswith(copy_help, "Usage: copy-optional <source> [destination] [limit] [extras]...\n")
-    @test occursin("  source  Source file.\n", copy_help)
-    @test occursin("  destination  Destination path. (optional)\n", copy_help)
-    @test occursin("  limit  Optional limit. (optional)\n", copy_help)
-    @test occursin("  extras  Extra paths. (optional)\n", copy_help)
+    @test occursin("  <source>\n          Source file.\n", copy_help)
+    @test occursin("  [destination]\n          Destination path.\n", copy_help)
+    @test occursin("  [limit]\n          Optional limit.\n", copy_help)
+    @test occursin("  [extras]...\n          Extra paths.\n", copy_help)
+    @test !occursin("(optional)", copy_help)
 
     req_coll_help = Arguably.help(CopyRequiredCollection)
     @test startswith(req_coll_help, "Usage: copy-required-collection --tags <String>... <destination> <sources>...\n")
-    @test occursin("  destination  Destination directory.\n", req_coll_help)
-    @test occursin("  sources  Source files.\n", req_coll_help)
+    @test occursin("  <destination>\n          Destination directory.\n", req_coll_help)
+    @test occursin("  <sources>...\n          Source files.\n", req_coll_help)
     @test !occursin("(optional)", req_coll_help)
-    @test occursin("  -t, --tags <String>...  Labels to attach. (required)\n", req_coll_help)
+    @test !occursin("(required)", req_coll_help)
+    @test occursin("  -t, --tags <String>...\n          Labels to attach.\n", req_coll_help)
 end
 
 @testset "Terminal styling" begin
@@ -185,14 +188,18 @@ end
     @test_throws ArgumentError Arguably.main(complete_handler, CatalogTool, ["--help"]; color = :invalid)
 
     withenv("FORCE_COLOR" => "1", "NO_COLOR" => nothing) do
-        caught = try
-            Arguably.parse(CatalogTool, ["inspect", "-h"]; program = "tool")
-        catch err
-            err
+        for (args, long) in ((["inspect", "-h"], false), (["inspect", "--help"], true))
+            caught = try
+                Arguably.parse(CatalogTool, args; program = "tool")
+            catch err
+                err
+            end
+            @test caught isa Arguably.HelpRequested
+            @test caught.text == Arguably.help(Inspect; program = "tool inspect", long)
+            if long
+                @test sprint(showerror, caught; context = :color => true) == child_help
+            end
         end
-        @test caught isa Arguably.HelpRequested
-        @test caught.text == child_help
-        @test sprint(showerror, caught; context = :color => true) == child_help
         @test Arguably.HelpRequested("custom").text == "custom"
     end
 end
@@ -210,7 +217,7 @@ end
 
 @testset "Help with inferred short aliases and long name overrides" begin
     text = Arguably.help(HelpRenamedOptions; program = "tool")
-    @test occursin("Usage: tool [options] --identity <String>", text)
+    @test occursin("Usage: tool [OPTIONS] --identity <String>", text)
     @test occursin("-i, --identity <String>", text)
     @test occursin("-p, --port-num <Int64>", text)
     @test occursin("-d, --custom", text)
@@ -227,7 +234,7 @@ end
 
 @testset "Help skips field hooks" begin
     rendered = Arguably.help(ThrowingHooksHelp)
-    @test occursin("Usage: throwing-hooks-help [options] <port>", rendered)
+    @test occursin("Usage: throwing-hooks-help [OPTIONS] <port>", rendered)
     @test occursin("--limit <Int64>", rendered)
 end
 
@@ -281,17 +288,29 @@ end
 @testset "Custom placeholders and hidden options" begin
     text = Arguably.help(CustomHelp)
     @test text == """
-        Usage: custom-help [options] --output <DEST> <SRC> <FILE>...
+        Usage: custom-help [OPTIONS] --output <DEST> <SRC> <FILE>...
 
         Arguments:
-          SRC  Input file.
-          FILE  Extra files.
+          <SRC>
+                  Input file.
+
+          <FILE>...
+                  Extra files.
 
         Options:
-          --output <DEST>  Destination path. (required)
-          -c, --config <FILE>  Optional config.
-          --tags <TAG>...  Tags to attach. [possible values: "json", "csv"]
-          -h, --help  Show this help.
+          --output <DEST>
+                  Destination path.
+
+          -c, --config <FILE>
+                  Optional config.
+
+          --tags <TAG>...
+                  Tags to attach.
+
+                  [possible values: json, csv]
+
+          -h, --help
+                  Print help (see a summary with '-h')
         """
 
     optional_text = Arguably.help(CustomOptionalHelp)
@@ -299,11 +318,17 @@ end
         Usage: custom-optional-help <SRC> [FMT]
 
         Arguments:
-          SRC  Input file.
-          FMT  Output format. [possible values: "json", "csv"] (optional)
+          <SRC>
+                  Input file.
+
+          [FMT]
+                  Output format.
+
+                  [possible values: json, csv]
 
         Options:
-          -h, --help  Show this help.
+          -h, --help
+                  Print help (see a summary with '-h')
         """
 
     only_hidden = Arguably.help(OnlyHiddenOptions)
@@ -311,10 +336,12 @@ end
         Usage: only-hidden-options <HOST>
 
         Arguments:
-          HOST  Target.
+          <HOST>
+                  Target.
 
         Options:
-          -h, --help  Show this help.
+          -h, --help
+                  Print help (see a summary with '-h')
         """
 end
 
@@ -328,13 +355,125 @@ end
 
 @testset "Help keeps option names canonical with aliases" begin
     text = Arguably.help(HelpLongAliases; program = "tool")
-    @test occursin("Usage: tool [options] --output-file <String>", text)
+    @test occursin("Usage: tool [OPTIONS] --output-file <String>", text)
     @test occursin("-o, --output-file <String>", text)
     @test occursin("--dry-run / --no-dry-run", text)
     @test !occursin("--target", text)
     @test !occursin("--dest", text)
     @test !occursin("--simulate", text)
     @test !occursin("--no-simulate", text)
+end
+
+struct HelpQuotedChoice end
+Arguably.choices(::Type{HelpQuotedChoice}) = ("fast", "has space", "")
+
+@command struct QuotedChoices
+    "Speed setting."
+    @option mode::HelpQuotedChoice
+end
+
+@testset "Clap help layout" begin
+    long = Arguably.help(Inspect; program = "tool inspect")
+    @test long == """
+        Inspect a simulated catalog.
+
+        Usage: tool inspect [OPTIONS] <catalog> <scale>
+
+        Arguments:
+          <catalog>
+                  Catalog identifier.
+
+          <scale>
+                  Scale to apply.
+
+        Options:
+          --retries <$(Int)>
+                  Number of attempts.
+
+          --verbose / --no-verbose
+                  Print extra details.
+
+          -h, --help
+                  Print help (see a summary with '-h')
+        """
+    @test !occursin("Arguments:", Arguably.help(Required))
+    @test !occursin("Commands:", long)
+    @test !endswith(long, "\n\n")
+    positions = [findfirst(label, long) for label in ("Usage:", "Arguments:", "Options:")]
+    @test all(!isnothing, positions)
+    @test issorted(first.(positions))
+
+    short = Arguably.help(Inspect; program = "tool inspect", long = false)
+    @test short == """
+        Inspect a simulated catalog.
+
+        Usage: tool inspect [OPTIONS] <catalog> <scale>
+
+        Arguments:
+          <catalog>  Catalog identifier.
+          <scale>    Scale to apply.
+
+        Options:
+          --retries <$(Int)>         Number of attempts.
+          --verbose / --no-verbose  Print extra details.
+          -h, --help                Print help (see more with '--help')
+        """
+    @test !occursin("\n\n  --verbose", short)
+
+    group = Arguably.help(CatalogTool)
+    @test group == """
+        Manage simulated catalogs.
+
+        Usage: catalog-tool [OPTIONS]
+               catalog-tool <COMMAND>
+
+        Commands:
+          inspect         Inspect a simulated catalog.
+          export-catalog  Export catalog data.
+
+        Options:
+          -h, --help
+                  Print help (see a summary with '-h')
+        """
+    @test !occursin("Arguments:", group)
+    short_group = Arguably.help(CatalogTool; long = false)
+    @test occursin("  inspect         Inspect a simulated catalog.\n", short_group)
+    @test occursin("  export-catalog  Export catalog data.\n", short_group)
+    @test occursin("  -h, --help  Print help (see more with '--help')\n", short_group)
+
+    sub_long = Arguably.help(Inspect; program = "catalog-tool inspect")
+    sub_short = Arguably.help(Inspect; program = "catalog-tool inspect", long = false)
+    @test startswith(sub_long, "Inspect a simulated catalog.\n\nUsage: catalog-tool inspect [OPTIONS] <catalog> <scale>\n")
+    @test occursin("  <catalog>\n          Catalog identifier.\n", sub_long)
+    @test occursin("  <catalog>  Catalog identifier.\n", sub_short)
+
+    quoted = Arguably.help(QuotedChoices)
+    mode = "--mode <$(HelpQuotedChoice)>"
+    @test occursin("$mode\n          Speed setting.\n\n          [possible values: fast, \"has space\", \"\"]\n", quoted)
+    @test !occursin("Possible values:", quoted)
+    quoted_short = Arguably.help(QuotedChoices; long = false)
+    @test occursin("$mode  Speed setting. [possible values: fast, \"has space\", \"\"]\n", quoted_short)
+    @test !occursin("Possible values:", quoted_short)
+
+    for (args, long_form) in ((["-h"], false), (["--help"], true), (["-vh"], false))
+        caught = try
+            Arguably.parse(Fetch, args)
+        catch err
+            err
+        end
+        @test caught isa Arguably.HelpRequested
+        @test caught.text == Arguably.help(Fetch; long = long_form)
+    end
+
+    for (args, long_form) in ((String[], true), (["-h"], false), (["--help"], true))
+        caught = try
+            Arguably.parse(CatalogTool, args)
+        catch err
+            err
+        end
+        @test caught isa Arguably.HelpRequested
+        @test caught.text == Arguably.help(CatalogTool; long = long_form)
+    end
 end
 
 end

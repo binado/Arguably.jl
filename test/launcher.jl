@@ -59,13 +59,13 @@ throwing_handler(::ExportCatalog) = :ok
 
     @test Arguably.main(handler, CatalogTool, ["--help"]; program = "tool", out, err, color = :never) == 0
     help_text = String(take!(out))
-    @test occursin("Usage: tool <command> [arguments]", help_text)
+    @test occursin("Usage: tool [OPTIONS]\n       tool <COMMAND>", help_text)
     @test occursin("Manage simulated catalogs.", help_text)
     @test occursin("Inspect a simulated catalog.", help_text)
     @test isempty(received)
 
     @test Arguably.main(handler, CatalogTool, ["-h"]; program = "tool", out, err, color = :never) == 0
-    @test occursin("Usage: tool <command> [arguments]", String(take!(out)))
+    @test occursin("Usage: tool [OPTIONS]\n       tool <COMMAND>", String(take!(out)))
     @test isempty(take!(err))
 
     @test Arguably.main(handler, CatalogTool, ["inspect", "-h"]; program = "tool", out, err, color = :never) == 0
@@ -119,7 +119,7 @@ end
     out, err = IOBuffer(), IOBuffer()
     received = Any[]
     handler = Base.Fix1(push!, received)
-    help = Arguably.help(Fetch)
+    help = Arguably.help(Fetch; long = false)
 
     @test Arguably.main(handler, Fetch, ["-vqoout", "src"]; out, err, color = :never) == 0
     @test only(received).output == "out"

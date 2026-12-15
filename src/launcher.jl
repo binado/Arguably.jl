@@ -55,7 +55,7 @@ function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)),
         rethrow()
     end
     if parsed isa _HelpTarget
-        _help(out, parsed.schema; program = parsed.program, color, theme)
+        _help(out, parsed.schema; program = parsed.program, color, theme, long = parsed.long)
         return 0
     end
     result = handler(parsed)

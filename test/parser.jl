@@ -175,9 +175,9 @@ end
     @test Arguably.parse(ChoiceOptions, ["--format", "csv"]).format === csv
     @test Arguably.parse(ChoicePositional, ["csv"]).format === csv
     @test Arguably.parse(CustomChoices, ["--alignment", "right"]).alignment.value === :right
-    @test occursin("Output encoding. [possible values: \"json\", \"csv\"]", Arguably.help(ChoiceOptions))
-    @test occursin("Output encoding. [possible values: \"json\", \"csv\"]", Arguably.help(ChoicePositional))
-    @test occursin("[possible values: \"left\", \"right\"]", Arguably.help(CustomChoices))
+    @test occursin("Output encoding.\n\n          [possible values: json, csv]", Arguably.help(ChoiceOptions))
+    @test occursin("Output encoding.\n\n          [possible values: json, csv]", Arguably.help(ChoicePositional))
+    @test occursin("[possible values: left, right]", Arguably.help(CustomChoices))
     @test !occursin("possible values", Arguably.help(Inspect))
     for value in ("CSV", "1", "xml")
         err = try
@@ -203,8 +203,8 @@ end
     @test parsed.separator == ';'
     @test Arguably.choices(Union{Nothing, Level}) == ("low", "high")
     help = Arguably.help(Optionals)
-    @test occursin("--limit <Int64>  Maximum number of rows.", help)
-    @test occursin("Minimum level. [possible values: \"low\", \"high\"]", help)
+    @test occursin("--limit <$(Int)>\n          Maximum number of rows.", help)
+    @test occursin("Minimum level.\n\n          [possible values: low, high]", help)
     for (argv, message) in (
             (["--limit", "x"], "invalid value \"x\" for --limit (expected Int64)"),
             (["--level", "mid"], "invalid value \"mid\" for --level (expected one of: \"low\", \"high\")"),
@@ -354,16 +354,17 @@ end
     @test Arguably.choices(AbstractVector{OutputFormat}) == ("json", "csv")
     @test Arguably.choices(Vector{String}) === ()
     help = Arguably.help(Repeated)
-    @test occursin("--tags <String>...  Tag to attach.\n", help)
-    @test occursin("--ports <Int64>...  Port to expose.\n", help)
-    @test occursin("--formats <$(OutputFormat)>...  Output encoding. [possible values: \"json\", \"csv\"]\n", help)
+    @test occursin("--tags <String>...\n          Tag to attach.\n", help)
+    @test occursin("--ports <$(Int)>...\n          Port to expose.\n", help)
+    @test occursin("--formats <$(OutputFormat)>...\n          Output encoding.\n\n          [possible values: json, csv]\n", help)
     @test !occursin("(required)", help)
     @test_throws "missing required argument --tags" Arguably.parse(RequiredVectorOption, String[])
     req_opt = Arguably.parse(RequiredVectorOption, ["-ta", "--tags=b"])
     @test req_opt.tags == ["a", "b"] && req_opt.count == 1
     req_opt_help = Arguably.help(RequiredVectorOption)
-    @test startswith(req_opt_help, "Usage: required-vector-option [options] --tags <String>...\n")
-    @test occursin("  -t, --tags <String>...   (required)\n", req_opt_help)
+    @test startswith(req_opt_help, "Usage: required-vector-option [OPTIONS] --tags <String>...\n")
+    @test occursin("  -t, --tags <String>...\n", req_opt_help)
+    @test !occursin("(required)", req_opt_help)
     for (argv, message) in (
             (["--ports", "80", "--ports", "x"], "invalid value \"x\" for --ports (expected Int64)"),
             (["--formats", "xml"], "invalid value \"xml\" for --formats (expected one of: \"json\", \"csv\")"),

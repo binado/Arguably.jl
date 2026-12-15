@@ -35,11 +35,27 @@ function _color_enabled(io, color)
 end
 
 """
-    Arguably.help(T; program=Arguably._kebab_case(nameof(T)))
-    Arguably.help(io::IO, T; program=Arguably._kebab_case(nameof(T)), color=:auto, theme=Arguably.ColorTheme())
+    Arguably.help(T; program=Arguably._kebab_case(nameof(T)), long=true)
+    Arguably.help(io::IO, T; program=Arguably._kebab_case(nameof(T)), color=:auto, theme=Arguably.ColorTheme(), long=true)
 
 Render help for a `@command` or `@subcommands` type. The first form returns a
 plain `String`. The second writes to `io` and returns `nothing`.
+
+`long=true` matches `--help` and follows clap's long-help layout: a summary,
+stacked usage lines, then `Commands:`, `Arguments:`, and `Options:` sections.
+An empty section is omitted. Option and positional descriptions sit on the
+next line, indented ten spaces, with a blank line between items. `long=false`
+matches `-h`: the same sections, with each description on the item's own line.
+
+Usage alternatives are stacked and aligned under the program name. A group
+lists an options form and a `<COMMAND>` form. Optional positionals use
+`[name]`; required positionals use `<name>`. `[OPTIONS]` appears when the
+command has an optional option other than help.
+
+Choice names from [`Arguably.choices`](@ref) are shown as
+`[possible values: ...]`. Names that are empty or contain whitespace are
+quoted. Arguably does not store per-value descriptions, so help does not print
+clap's `Possible values:` list.
 
 Use `color=:always` to force styling and `color=:never` for plain output.
 With `:auto`, a nonempty `NO_COLOR` disables styling, then a nonempty
@@ -47,129 +63,275 @@ With `:auto`, a nonempty `NO_COLOR` disables styling, then a nonempty
 precedence. Without that property, styling is enabled on a terminal unless
 `TERM=dumb`. Use `theme` to customize placeholder colors.
 """
-function help(T::Type; program = _kebab_case(nameof(T)))
-    return _render_help(_schema(T), program)
+function help(T::Type; program = _kebab_case(nameof(T)), long::Bool = true)
+    return _render_help(_schema(T), program, long)
 end
 
-function help(io::IO, T::Type; program = _kebab_case(nameof(T)), color = :auto, theme::ColorTheme = ColorTheme())
+function help(
+        io::IO,
+        T::Type;
+        program = _kebab_case(nameof(T)),
+        color = :auto,
+        theme::ColorTheme = ColorTheme(),
+        long::Bool = true,
+    )
     _check_color(color)
-    return _help(io, _schema(T); program, color, theme)
+    return _help(io, _schema(T); program, color, theme, long)
 end
 
-_render_help(schema::CLISchema, program) = sprint(_write_help, schema, program, ColorTheme())
+_render_help(schema::CLISchema, program, long::Bool) = sprint(_write_help, schema, program, ColorTheme(), long)
 
-function _help(io::IO, schema::CLISchema; program, color, theme::ColorTheme)
-    _write_help(IOContext(io, :color => _color_enabled(io, color)), schema, program, theme)
+function _help(io::IO, schema::CLISchema; program, color, theme::ColorTheme, long::Bool)
+    _write_help(IOContext(io, :color => _color_enabled(io, color)), schema, program, theme, long)
     return nothing
+end
+
+# Clap indents the spec by two spaces and the next-line description by ten.
+const _HELP_SPEC_INDENT = "  "
+const _HELP_DESC_INDENT = "          "
+
+struct _HelpEntry
+    spans::Vector{Tuple{Symbol, String}}
+    description::String
+    choices
 end
 
 function _help_section(io, heading)
     println(io)
     printstyled(io, heading; bold = true)
-    return println(io)
-end
-
-function _help_option(io)
-    print(io, "  ")
-    printstyled(io, "-h, --help"; bold = true)
-    return println(io, "  Show this help.")
-end
-
-function _help_choices(io, spec)
-    accepted = _field_choices(spec)
-    isempty(accepted) || print(io, " [possible values: ", _format_choices(accepted), "]")
+    println(io)
     return nothing
 end
 
-function _write_help(io, schema::GroupSchema, program, theme)
-    printstyled(io, "Usage:"; bold = true)
-    print(io, " ", program, " ")
-    printstyled(io, "<command>"; color = theme.highlight)
-    println(io, " [arguments]")
+function _write_about(io, schema)
     summary = _summary(schema.type)
-    isempty(summary) || println(io, "\n", summary)
-    _help_section(io, "Commands:")
-    for (name, command) in schema.commands
-        cmd_summary = _summary(command)
-        print(io, "  ")
-        printstyled(io, name; bold = true)
-        println(io, isempty(cmd_summary) ? "" : "  " * first(split(cmd_summary, '\n')))
-    end
-    _help_section(io, "Options:")
-    return _help_option(io)
+    isempty(summary) && return nothing
+    println(io, summary)
+    println(io)
+    return nothing
 end
 
-function _write_option_header(io, spec::FlagSpec, theme)
-    print(io, " / ")
-    return printstyled(io, spec.negated; bold = true)
+_help_flag_description(long::Bool) = long ? "Print help (see a summary with '-h')" : "Print help (see more with '--help')"
+
+function _help_option_entry(long::Bool)
+    return _HelpEntry([(:bold, "-h, --help")], _help_flag_description(long), ())
 end
 
-function _write_option_header(io, spec::OptionSpec, theme)
-    repeated = _is_repeated(spec)
-    placeholder = something(spec.value_name, repeated ? eltype(spec.type) : _value_type(spec.type))
-    print(io, " ")
-    return printstyled(
-        io, "<", placeholder, ">", repeated ? "..." : "";
-        color = theme.highlight
-    )
+# Quote the way clap quotes a possible value: only when it is empty or contains whitespace.
+function _quote_choice(name)
+    text = string(name)
+    return isempty(text) || any(isspace, text) ? repr(text) : text
 end
 
-function _write_long_option(io, spec, theme)
-    printstyled(io, spec.long; bold = true)
-    return _write_option_header(io, spec, theme)
+function _possible_values_line(choices)
+    isempty(choices) && return ""
+    return "[possible values: " * join((_quote_choice(name) for name in choices), ", ") * "]"
 end
 
-_write_option_choices(io, ::FlagSpec) = nothing
-_write_option_choices(io, spec::OptionSpec) = _help_choices(io, spec)
+function _compact_description(text)
+    return replace(strip(text), r"\s*\n\s*" => " ")
+end
 
-_positional_placeholder(spec::PositionalSpec) = something(spec.value_name, spec.field)
-
-function _write_help(io, schema::CommandSchema, program, theme)
-    positionals = [spec for spec in schema.specs if spec isa PositionalSpec]
-    options = [spec for spec in schema.specs if !(spec isa PositionalSpec) && !spec.hidden]
-    printstyled(io, "Usage:"; bold = true)
-    print(io, " ", program)
-    any(spec -> !_is_required(spec), options) && print(io, " [options]")
-    for spec in options
-        if _is_required(spec)
-            print(io, " ")
-            _write_long_option(io, spec, theme)
+function _print_spans(io, spans, theme)
+    for (style, text) in spans
+        if style === :bold
+            printstyled(io, text; bold = true)
+        elseif style === :placeholder
+            printstyled(io, text; color = theme.highlight)
+        elseif style === :plain
+            print(io, text)
+        else
+            throw(ArgumentError("unknown help span style $(repr(style))"))
         end
+    end
+    return nothing
+end
+
+function _span_width(spans)
+    width = 0
+    for (_, text) in spans
+        width += textwidth(text)
+    end
+    return width
+end
+
+function _option_spans(spec; usage::Bool = false)
+    spans = Tuple{Symbol, String}[]
+    # Usage lines name the long spelling. The option list also shows the short alias.
+    if !usage && !isnothing(spec.short)
+        push!(spans, (:bold, "-" * string(spec.short)))
+        push!(spans, (:plain, ", "))
+    end
+    push!(spans, (:bold, spec.long))
+    if spec isa FlagSpec
+        push!(spans, (:plain, " / "))
+        push!(spans, (:bold, spec.negated))
+    else
+        repeated = _is_repeated(spec)
+        placeholder = string(something(spec.value_name, repeated ? eltype(spec.type) : _value_type(spec.type)))
+        suffix = repeated ? "..." : ""
+        push!(spans, (:plain, " "))
+        push!(spans, (:placeholder, "<" * placeholder * ">" * suffix))
+    end
+    return spans
+end
+
+function _positional_spans(spec)
+    name = string(something(spec.value_name, spec.field))
+    open, close = _is_required(spec) ? ("<", ">") : ("[", "]")
+    suffix = _is_repeated(spec) ? "..." : ""
+    return Tuple{Symbol, String}[(:placeholder, open * name * close * suffix)]
+end
+
+_entry_choices(::FlagSpec) = ()
+_entry_choices(spec::Union{PositionalSpec, OptionSpec}) = _field_choices(spec)
+
+function _write_long_entry(io, entry, theme)
+    print(io, _HELP_SPEC_INDENT)
+    _print_spans(io, entry.spans, theme)
+    println(io)
+    description = strip(entry.description)
+    wrote_description = false
+    if !isempty(description)
+        for line in split(description, '\n')
+            println(io, _HELP_DESC_INDENT, line)
+        end
+        wrote_description = true
+    end
+    values = _possible_values_line(entry.choices)
+    if !isempty(values)
+        wrote_description && println(io)
+        println(io, _HELP_DESC_INDENT, values)
+    end
+    return nothing
+end
+
+function _write_long_entries(io, entries, theme)
+    for (index, entry) in pairs(entries)
+        index == 1 || println(io)
+        _write_long_entry(io, entry, theme)
+    end
+    return nothing
+end
+
+function _write_short_entries(io, entries, theme)
+    longest = maximum(_span_width, (entry.spans for entry in entries); init = 0)
+    for entry in entries
+        print(io, _HELP_SPEC_INDENT)
+        _print_spans(io, entry.spans, theme)
+        description = _compact_description(entry.description)
+        values = _possible_values_line(entry.choices)
+        tail = join(filter(!isempty, (description, values)), " ")
+        if !isempty(tail)
+            print(io, " "^(longest - _span_width(entry.spans) + 2), tail)
+        end
+        println(io)
+    end
+    return nothing
+end
+
+function _write_entries(io, entries, theme, long)
+    return long ? _write_long_entries(io, entries, theme) : _write_short_entries(io, entries, theme)
+end
+
+function _write_commands(io, schema)
+    names = String[]
+    summaries = String[]
+    for (name, command) in schema.commands
+        push!(names, name)
+        summary = _summary(command)
+        push!(summaries, isempty(summary) ? "" : first(split(summary, '\n')))
+    end
+    longest = maximum(textwidth, names; init = 0)
+    for (name, summary) in zip(names, summaries)
+        print(io, _HELP_SPEC_INDENT)
+        printstyled(io, name; bold = true)
+        if !isempty(summary)
+            print(io, " "^(longest - textwidth(name) + 2), summary)
+        end
+        println(io)
+    end
+    return nothing
+end
+
+# `length("Usage: ")` spaces, so the next program name lines up with the first.
+_usage_indent() = " "^length("Usage: ")
+
+function _write_usage_lead(io, program; first::Bool, indent)
+    if first
+        printstyled(io, "Usage:"; bold = true)
+        print(io, " ", program)
+    else
+        print(io, "\n", indent, program)
+    end
+    return nothing
+end
+
+function _write_command_usage(io, program, positionals, options, theme)
+    indent = _usage_indent()
+    _write_usage_lead(io, program; first = true, indent)
+    if any(!_is_required, options)
+        print(io, " ")
+        printstyled(io, "[OPTIONS]"; color = theme.highlight)
+    end
+    for spec in options
+        _is_required(spec) || continue
+        print(io, " ")
+        _print_spans(io, _option_spans(spec; usage = true), theme)
     end
     for spec in positionals
         print(io, " ")
-        open, close = _is_required(spec) ? ("<", ">") : ("[", "]")
-        printstyled(
-            io, open, _positional_placeholder(spec), close, _is_repeated(spec) ? "..." : "";
-            color = theme.highlight
-        )
+        _print_spans(io, _positional_spans(spec), theme)
     end
     println(io)
-    summary = _summary(schema.type)
-    isempty(summary) || println(io, "\n", summary)
+    return nothing
+end
+
+function _write_group_usage(io, program, theme)
+    # A group is invoked with options (`--help`) or with a subcommand. Clap stacks
+    # those alternatives, and `[OPTIONS]` names the help flag's section.
+    indent = _usage_indent()
+    _write_usage_lead(io, program; first = true, indent)
+    print(io, " ")
+    printstyled(io, "[OPTIONS]"; color = theme.highlight)
+    _write_usage_lead(io, program; first = false, indent)
+    print(io, " ")
+    printstyled(io, "<COMMAND>"; color = theme.highlight)
+    println(io)
+    return nothing
+end
+
+function _visible_options(schema::CommandSchema)
+    return [spec for spec in schema.specs if !(spec isa PositionalSpec) && !spec.hidden]
+end
+
+function _write_help(io, schema::GroupSchema, program, theme, long::Bool)
+    _write_about(io, schema)
+    _write_group_usage(io, program, theme)
+    _help_section(io, "Commands:")
+    _write_commands(io, schema)
+    _help_section(io, "Options:")
+    return _write_entries(io, [_help_option_entry(long)], theme, long)
+end
+
+function _write_help(io, schema::CommandSchema, program, theme, long::Bool)
+    positionals = [spec for spec in schema.specs if spec isa PositionalSpec]
+    options = _visible_options(schema)
+    _write_about(io, schema)
+    _write_command_usage(io, program, positionals, options, theme)
     if !isempty(positionals)
         _help_section(io, "Arguments:")
+        entries = _HelpEntry[]
         for spec in positionals
-            print(io, "  ")
-            printstyled(io, _positional_placeholder(spec); color = theme.highlight)
-            print(io, "  ", spec.description)
-            _help_choices(io, spec)
-            _is_required(spec) || print(io, " (optional)")
-            println(io)
+            push!(entries, _HelpEntry(_positional_spans(spec), spec.description, _entry_choices(spec)))
         end
+        _write_entries(io, entries, theme, long)
     end
     _help_section(io, "Options:")
+    entries = _HelpEntry[]
     for spec in options
-        print(io, "  ")
-        if !isnothing(spec.short)
-            printstyled(io, "-", spec.short; bold = true)
-            print(io, ", ")
-        end
-        _write_long_option(io, spec, theme)
-        print(io, "  ", spec.description)
-        _write_option_choices(io, spec)
-        _is_required(spec) && print(io, " (required)")
-        println(io)
+        push!(entries, _HelpEntry(_option_spans(spec), spec.description, _entry_choices(spec)))
     end
-    return _help_option(io)
+    push!(entries, _help_option_entry(long))
+    return _write_entries(io, entries, theme, long)
 end
