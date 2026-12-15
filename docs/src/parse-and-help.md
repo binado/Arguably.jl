@@ -32,8 +32,10 @@ print(Arguably.help(Rectangle))
 The usage line lists each required option by its long name and value type.
 For example, removing the default from `height` changes the usage line to
 `Usage: rectangle --height <Int64> <width>` on a 64-bit system. The
-`[options]` placeholder covers flags and options with defaults. It disappears
-when the command has neither.
+`[OPTIONS]` placeholder covers flags and options with defaults. It disappears
+when the command has neither. `--help` prints the long layout, with each
+argument and option described on the following line. `-h` keeps the
+description on the same line.
 
 Parsing returns the command without printing or running it. It throws
 [`Arguably.CLIError`](@ref) on invalid arguments and
@@ -46,7 +48,8 @@ to choose how to report them. A help request carries the generated text in
 Use a vector for the last positional argument. Each value is converted with
 `Arguably.parse_value` for the element type. Without an explicit default, a
 vector positional defaults to an empty vector (`eltype(V)[]`), and help shows
-`<destination> [sources]...` with `(optional)` in `Arguments:`. Options and
+`<destination> [sources]...` in the usage line and `[sources]...` under
+`Arguments:`. Options and
 flags can appear between values. After `--`, every remaining token is a
 positional value.
 
@@ -177,7 +180,8 @@ tell an absent argument apart from any value. Without an explicit default, a
 `Union{Nothing, T}` field defaults to `nothing`. The value is parsed as `T`, and
 help shows `T` as the placeholder for options. Positional arguments can also take
 an explicit `= default`, and optional positionals must follow all required
-positionals (rendered as `[name]` and marked `(optional)` in help). Continue in
+positionals (rendered as `[name]` in the usage line and under `Arguments:`).
+Continue in
 the same REPL:
 
 ```@example parse
@@ -196,9 +200,10 @@ Declare an option as `Vector{T}` to accept it more than once. Each occurrence
 parses one value as `T` and appends it. Without an explicit default, the option
 defaults to an empty vector; values given on the command line replace the
 default. Add `required` (`@option labels::Vector{String} required`) to require at
-least one occurrence, which lists `--labels <String>...` in the usage line and
-marks the option `(required)`. Help marks the option with `...`, and an enum
-element type lists its choices. Continue in the same REPL:
+least one occurrence, which lists `--labels <String>...` in the usage line.
+Help marks the option with `...`, and an enum element type lists its choices
+as `[possible values: ...]`. `--help` places that list on the line after the
+description. `-h` appends it to the description. Continue in the same REPL:
 
 ```@example parse
 @command struct Tag

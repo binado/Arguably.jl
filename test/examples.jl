@@ -28,7 +28,7 @@ using Test
 
     res_help = run_example(["--help"])
     @test res_help.code == 0
-    @test occursin("Usage: checkout <command> [arguments]", res_help.out)
+    @test occursin("Usage: checkout [OPTIONS]\n       checkout <COMMAND>", res_help.out)
     @test occursin("Manage local checkouts.", res_help.out)
     @test isempty(res_help.err)
 
@@ -41,7 +41,9 @@ using Test
     @test res_short.code == 0
     @test strip(res_short.out) == "path=. retries=2 push=true"
     @test isempty(res_short.err)
-    @test occursin("  -r, --retries <Int64>  Maximum number of retries.", run_example(["sync", "-h"]).out)
+    @test occursin("-r, --retries <$(Int)>", run_example(["sync", "-h"]).out)
+    @test occursin("Maximum number of retries.", run_example(["sync", "-h"]).out)
+    @test occursin("Print help (see more with '--help')", run_example(["sync", "-h"]).out)
 
     res_short_err = run_example(["sync", ".", "-p", "-r"])
     @test res_short_err.code == 2
@@ -92,7 +94,7 @@ end
         stdout_text, stderr_text = read(out, String), read(err, String)
         @test proc.exitcode == expected
         if args == ["--help"]
-            @test occursin("[possible values: \"json\", \"csv\"]", stdout_text)
+            @test occursin("[possible values: json, csv]", stdout_text)
             @test isempty(stderr_text)
         elseif expected == 0
             @test stdout_text == "format=csv\n"

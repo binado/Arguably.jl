@@ -98,11 +98,13 @@ end
     @test occursin("--port", bad_port.message)
 
     help_text = Arguably.help(Copy)
-    @test occursin("Usage: copy [options] --host <String> <source> [destination]", help_text)
+    @test occursin("Usage: copy [OPTIONS] --host <String> <source> [destination]", help_text)
     @test occursin("--identity <FILE>", help_text)
     @test !occursin("--key", help_text)
-    @test occursin("destination   (optional)", help_text)
-    @test occursin("-H, --host <String>   (required)", help_text)
+    @test occursin("\n  [destination]\n", help_text)
+    @test !occursin("(optional)", help_text)
+    @test occursin("-H, --host <String>\n", help_text)
+    @test !occursin("(required)", help_text)
     @test occursin("-v, --verbose / --no-verbose", help_text)
 
     for shell in (:bash, :zsh)
@@ -230,8 +232,8 @@ end
     @test err_tag isa Arguably.CLIError
     @test err_tag.message == "invalid value \"0\" for --tags"
     help_tags = Arguably.help(RequiredDelimitedTags)
-    @test occursin("--tags <$(Int)>...", help_tags)
-    @test occursin("(required)", help_tags)
+    @test occursin("Usage: required-delimited-tags --tags <$(Int)>...", help_tags)
+    @test !occursin("(required)", help_tags)
 
     # Optional positional usage & ordering
     @test occursin("Usage: optional-pos-vector <first> [second] [rest]...", Arguably.help(OptionalPosVector))
@@ -288,7 +290,7 @@ end
 
     # --help -> stdout + status 0
     @test Arguably.main(handle, CopyTool, ["--help"]; program = "copytool", out, err, color = :never) == 0
-    @test occursin("Usage: copytool <command> [arguments]", String(take!(out)))
+    @test occursin("Usage: copytool [OPTIONS]\n       copytool <COMMAND>", String(take!(out)))
     @test isempty(take!(err))
 
     # Invalid input -> stderr with program name & help hint + status 2

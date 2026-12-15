@@ -46,21 +46,28 @@ HELLO, ADA!
 Julia's `@main` passes the command-line arguments to the entry point.
 [`Arguably.main`](@ref) parses them into a `Greet` and calls `greet` with it.
 On invalid arguments it writes an error to standard error and returns exit
-status `2`. On `--help` it prints usage and returns `0`.
+status `2`. On `--help` it prints long usage and returns `0`. `-h` prints the
+same sections with each description kept on one line.
 
 ```console
 $ julia --project=. greet.jl --help
-Usage: greet [options] <name>
-
 Greet someone by name.
 
+Usage: greet [OPTIONS] <name>
+
 Arguments:
-  name  Name of the person to greet.
+  <name>
+          Name of the person to greet.
 
 Options:
-  --times <Int64>  Number of greetings.
-  --loud / --no-loud  Print the greeting in uppercase.
-  -h, --help  Show this help.
+  --times <Int64>
+          Number of greetings.
+
+  --loud / --no-loud
+          Print the greeting in uppercase.
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## Declare a command from a function

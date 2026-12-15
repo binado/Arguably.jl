@@ -249,7 +249,8 @@ Base.showerror(io::IO, err::CLIError) = print(io, err.message)
 
 Exception thrown by [`Arguably.parse`](@ref) when `-h` or `--help` is requested
 (or when a subcommand group is invoked with no arguments). `text` holds the
-rendered help message.
+rendered help message: the compact form for `-h`, and the long form for
+`--help` and for a group invoked with no arguments.
 """
 struct HelpRequested <: Exception
     text::String
@@ -269,7 +270,10 @@ You may extend this for your own type alongside
 [`Arguably.parse_value`](@ref). Return strings that your converter accepts.
 This metadata describes the choices in generated help and diagnostics;
 `parse_value` still controls what is accepted. Fields with a custom `parser`
-omit type-level choices from help, completion, and diagnostics.
+omit type-level choices from help, completion, and diagnostics. Help prints
+the names in `[possible values: ...]`. A value's own description is not
+available: `choices` returns names only, so help does not render clap's
+per-value `Possible values:` list.
 """
 choices(::Type) = ()
 choices(::Type{T}) where {T <: Enum} = isconcretetype(T) ? map(string, instances(T)) : ()

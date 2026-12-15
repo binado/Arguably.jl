@@ -34,7 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Final `AbstractVector{T}` positionals without an explicit default now default to an empty vector (zero-or-more) instead of requiring at least one value. Add bare `required` to keep one-or-more semantics.
   - Before: `@positional files::Vector{String}` required at least one file.
   - After: `@positional files::Vector{String} required`
-- Help usage lines now place `[options]` before required options, matching clap's convention.
+- **Breaking:** Help text follows clap's long-help layout. `--help` prints each option and positional on its own line, with the description indented underneath and a blank line between items. `-h` prints the same sections with the description on the item's line. Usage alternatives are stacked under the program name. Command names in `Commands:` are padded to a shared column. Optional positionals are `[name]` and required positionals are `<name>`; help no longer appends `(optional)` or `(required)`.
+  - Before: `Usage: greet [options] <name>` with `  --times <Int64>  Number of greetings.`
+  - After: `Usage: greet [OPTIONS] <name>` with the description on the following line. `-h` keeps a one-line summary.
+- **Breaking:** Choice names in help are unquoted unless the name is empty or contains whitespace (`[possible values: json, csv]`). `-h` appends that list to the description. `--help` places it on the next indented paragraph. Per-value descriptions are not available, so help does not print clap's `Possible values:` list.
+- Help usage lines place `[OPTIONS]` before required options, matching clap. `[OPTIONS]` is omitted when every user option is required.
 
 ## [0.3.0] - 2026-12-13
 

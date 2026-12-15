@@ -48,17 +48,22 @@ its arguments.
 
 ```console
 $ julia --project=. notes.jl --help
-Usage: notes <command> [arguments]
-
 Work with short notes.
+
+Usage: notes [OPTIONS]
+       notes <COMMAND>
 
 Commands:
   count-chars  Count the characters in a note.
-  shout  Print a note in uppercase.
+  shout        Print a note in uppercase.
 
 Options:
-  -h, --help  Show this help.
+  -h, --help
+          Print help (see a summary with '-h')
 ```
+
+`-h` prints the same sections with descriptions on one line. A subcommand's
+`--help` uses this layout for that command's arguments and options.
 
 To choose a different name, replace `CountChars` in the group declaration
 with `"count" => CountChars`. The handler still takes a `CountChars`.

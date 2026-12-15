@@ -1,6 +1,7 @@
 struct _HelpTarget{S <: CLISchema}
     schema::S
     program::String
+    long::Bool
 end
 
 function _convert_argument(T, text, label, parser = nothing)
@@ -47,7 +48,7 @@ Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested
 """
 function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
     result = _parse(_schema(T), argv, program)
-    result isa _HelpTarget && throw(HelpRequested(_render_help(result.schema, result.program)))
+    result isa _HelpTarget && throw(HelpRequested(_render_help(result.schema, result.program, result.long)))
     return result
 end
 
@@ -62,8 +63,10 @@ end
 
 function _parse_schema(schema::GroupSchema, argv, program)
     args = collect(argv)
-    if isempty(args) || first(args) in ("-h", "--help")
-        return _HelpTarget(schema, string(program))
+    if isempty(args)
+        return _HelpTarget(schema, string(program), true)
+    elseif first(args) in ("-h", "--help")
+        return _HelpTarget(schema, string(program), first(args) != "-h")
     end
     name = first(args)
     for (subname, command) in schema.commands
@@ -91,7 +94,8 @@ _throw_repeated(::OptionSpec, name) =
 
 # Rewrite a bundle of short options such as `-vo` or `-voFILE` into long spellings, so
 # that both spellings share one code path. A value-taking letter consumes the rest of
-# the bundle as its value, if any. `-h` ends the bundle, since help is shown then.
+# the bundle as its value, if any. `-h` is kept as `-h` and ends the bundle, so help
+# stays the compact form rather than `--help`.
 function _expand_short(arg, shorts)
     tokens = String[]
     rest = SubString(arg, nextind(arg, 1))
@@ -100,12 +104,15 @@ function _expand_short(arg, shorts)
         rest = SubString(rest, nextind(rest, 1))
         name, takes_value = get(shorts, letter, ("", false))
         isempty(name) && throw(CLIError("unknown option -$letter in $arg"))
+        if letter == 'h'
+            push!(tokens, "-h")
+            break
+        end
         if takes_value && !isempty(rest)
             push!(tokens, "$name=$rest")
             break
         end
         push!(tokens, name)
-        name == "--help" && break
     end
     return tokens
 end
@@ -147,7 +154,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
         if kind === :stop
             stop_options = true
         elseif kind === :help
-            return _HelpTarget(schema, string(program))
+            return _HelpTarget(schema, string(program), arg != "-h")
         elseif kind === :short
             splice!(args, i, _expand_short(arg, shorts))
             continue
