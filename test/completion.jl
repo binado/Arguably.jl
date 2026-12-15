@@ -152,6 +152,9 @@ end
                     (["option", "-"], ["-h", "--help", "-v", "--version"]),
                     (["option", "-v", ""], ["json", "csv"]),
                     (["option", "-v", "json", "-"], ["-h", "--help", "-v", "--version"]),
+                    (["option", "-vj"], shell === :bash ? ["-vjson"] : ["json"]),
+                    (["option", "-v=j"], shell === :bash ? ["-v=json"] : ["json"]),
+                    (["option", "-v="], shell === :bash ? ["-v=json", "-v=csv"] : ["json", "csv"]),
                 )
                 @test split(read(`$executable -c $driver completion-test $path $words`, String), '\n'; keepempty = false) == expected
             end

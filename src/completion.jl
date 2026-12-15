@@ -248,8 +248,8 @@ function _emit_find_helper(io, fn, model::_CompletionModel)
     print(
         io, raw"""
                             target="$short_value"
-                            inline="${prefix%"$short_rest"}"
-                            fragment="$short_rest"
+                            fragment="${short_rest#=}"
+                            inline="${prefix%"$fragment"}"
                         fi
                         ;;
                     *) target="$position" ;;
