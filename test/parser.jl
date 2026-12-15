@@ -10,9 +10,9 @@ const DEFAULT_COUNT = 3
     "Catalog identifier."
     @positional catalog::String
     "Scale to apply."
-    @positional scale::Float64
+    @positional scale::Float64 allow_negative
     "Number of attempts."
-    @option retries::Int = DEFAULT_COUNT
+    @option retries::Int = DEFAULT_COUNT allow_negative
     "Print extra details."
     @option verbose::Bool
 end
@@ -385,7 +385,7 @@ end
     @test_throws Arguably.HelpRequested Arguably.parse(Inspect, ["--help"])
     for argv in (
             ["--unknown"], ["--retries", "--verbose"], ["--retries=wat", "a", "1"],
-            ["--verbose", "--verbose", "a", "1"], ["--no-verbose=false", "a", "1"], ["a", "1", "extra"],
+            ["--verbose", "--verbose", "a", "1"], ["--no-verbose=false", "a", "1"], ["--verbose=true", "a", "1"], ["a", "1", "extra"],
         )
         @test_throws Arguably.CLIError Arguably.parse(Inspect, argv)
     end
@@ -394,21 +394,11 @@ end
 
 @testset "Repeated options" begin
     conflict = "option --verbose and --no-verbose conflict"
-    value_conflict = "conflicting values for option --verbose"
     for (argv, message) in (
             (["--verbose", "--no-verbose"], conflict),
             (["--no-verbose", "--verbose"], conflict),
-            (["--verbose=true", "--no-verbose"], conflict),
-            (["--no-verbose", "--verbose=true"], conflict),
-            (["--verbose", "--verbose=false"], value_conflict),
-            (["--verbose=true", "--verbose=false"], value_conflict),
-            (["--verbose=false", "--verbose"], value_conflict),
             (["--verbose", "--verbose"], "option --verbose was given twice"),
-            (["--verbose", "--verbose=true"], "option --verbose was given twice"),
             (["--no-verbose", "--no-verbose"], "option --no-verbose was given twice"),
-            (["--no-verbose", "--verbose=false"], "option --verbose was given twice"),
-            (["--verbose=false", "--verbose=0"], "option --verbose was given twice"),
-            (["--verbose=false", "--no-verbose"], "option --no-verbose was given twice"),
             (["--retries", "1", "--retries", "2"], "option --retries was given twice"),
             (["--retries=1", "--retries=2"], "option --retries was given twice"),
             (["--retries=1", "--retries", "2"], "option --retries was given twice"),
@@ -427,22 +417,19 @@ end
     @option flag::Bool = false
 end
 
-@testset "Attached Boolean values on flags" begin
-    for (token, expected) in (
-            ("--verbose=true", true),
-            ("--verbose=false", false),
-            ("--verbose=1", true),
-            ("--verbose=0", false),
-        )
-        parsed = Arguably.parse(Inspect, [token, "a", "1"])
-        @test parsed.verbose === expected
-        @test parsed.catalog == "a" && parsed.scale == 1.0
+@testset "Switches reject attached values" begin
+    for token in ("--verbose=true", "--verbose=false", "--verbose=1", "--verbose=0", "--verbose=", "--verbose=yes")
+        err = try
+            Arguably.parse(Inspect, [token, "a", "1"])
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == "flag --verbose does not take a value"
     end
-
-    @test !Arguably.parse(Defaults, ["--decorate=false"]).decorate
-    @test !Arguably.parse(Defaults, ["--decorate=0"]).decorate
-    @test Arguably.parse(Defaults, ["--decorate=true"]).decorate
-    @test Arguably.parse(Defaults, ["--decorate=1"]).decorate
+    @test_throws "flag --decorate does not take a value" Arguably.parse(Defaults, ["--decorate=false"])
+    @test !Arguably.parse(Defaults, ["--no-decorate"]).decorate
+    @test Arguably.parse(Defaults, ["--decorate"]).decorate
 
     # Positive flag never consumes the following positional token.
     parsed = Arguably.parse(Inspect, ["--verbose", "false", "1"])
@@ -451,8 +438,7 @@ end
     @test parsed.scale == 1.0
 
     for (argv, message) in (
-            (["--verbose=", "a", "1"], "invalid value \"\" for --verbose (expected Bool)"),
-            (["--verbose=yes", "a", "1"], "invalid value \"yes\" for --verbose (expected Bool)"),
+            (["--verbose=", "a", "1"], "flag --verbose does not take a value"),
             (["--no-verbose=false", "a", "1"], "flag --no-verbose does not take a value"),
             (["--no-verbose=true", "a", "1"], "flag --no-verbose does not take a value"),
             (["--no-verbose=", "a", "1"], "flag --no-verbose does not take a value"),
@@ -468,7 +454,7 @@ end
 
     # `@option x::Bool` is inferred as a Boolean switch.
     @test Arguably.parse(BoolOption, String[]).flag === false
-    @test Arguably.parse(BoolOption, ["--flag=true"]).flag === true
+    @test_throws "flag --flag does not take a value" Arguably.parse(BoolOption, ["--flag=true"])
     @test Arguably.parse(BoolOption, ["--flag"]).flag === true
     @test Arguably.parse(BoolOption, ["--no-flag"]).flag === false
     @test_throws Arguably.CLIError Arguably.parse(BoolOption, ["--flag", "true"])
@@ -507,17 +493,36 @@ end
     # Attach a literal that would otherwise start another option.
     @test parse_fetch("--output=-v", "src").output == "-v"
     @test parse_fetch("-o-v", "src").output == "-v"
-    @test parse_fetch("-o", "-x", "src").output == "-x"
+    @test parse_fetch("-o=x", "src").output == "x"
+    @test parse_fetch("-o==x", "src").output == "=x"
+    @test parse_fetch("-o=", "src").output == ""
     @test parse_fetch("-o", "-", "src").output == "-"
 
-    # Negative numbers stay positionals and values.
-    @test parse_fetch("-1").source == "-1"
-    @test parse_fetch("-.5").source == "-.5"
-    @test parse_fetch("-l", "-3", "src").level == -3
+    # Negative numbers need `allow_negative`; attached forms always work.
     @test parse_fetch("-l-3", "src").level == -3
     @test parse_fetch("-vl-3", "src").level == -3
-    @test parse_fetch("-o", "-2", "-v", "src").output == "-2"
+    @test parse_fetch("-o-5", "src").output == "-5"
+    @test parse_fetch("--output=-5", "src").output == "-5"
     @test parse_fetch("--", "-v").source == "-v"
+    @test parse_fetch("--", "-1").source == "-1"
+    @test Arguably.parse(Inspect, ["a", "-.5"]).scale == -0.5
+    @test Arguably.parse(Inspect, ["a", "-1e3"]).scale == -1000.0
+    @test Arguably.parse(Inspect, ["a", "1", "--retries", "-2"]).retries == -2
+    for (argv, message) in (
+            (["-1"], "unexpected argument -1; use -- before a positional starting with -"),
+            (["-.5"], "unexpected argument -.5; use -- before a positional starting with -"),
+            (["-1abc"], "unknown option -1abc; use -- before a positional starting with -"),
+            (["-l", "-3", "src"], "unexpected argument -3 for --level; use --level=-3"),
+            (["--output", "-5", "src"], "unexpected argument -5 for --output; use --output=-5"),
+            (["-o", "-x", "src"], "unknown option -x; use --output=-x to pass it as a value"),
+            (["--output", "--nope", "src"], "unknown option --nope"),
+            (["-v=1", "src"], "flag --verbose does not take a value"),
+            (["-vq=1", "src"], "flag --quiet does not take a value"),
+        )
+        err = fetch_error(argv...)
+        @test err isa Arguably.CLIError
+        @test err.message == message
+    end
 
     # Help stays reserved, also inside a bundle.
     @test_throws Arguably.HelpRequested parse_fetch("-h")
@@ -529,8 +534,7 @@ end
     conflict = "option --verbose and --no-verbose conflict"
     for (argv, message) in (
             (["-v", "-v", "src"], twice), (["-vv", "src"], twice), (["-v", "--verbose", "src"], twice),
-            (["--verbose", "-v", "src"], twice), (["-v", "--verbose=true", "src"], twice),
-            (["-v", "--verbose=false", "src"], "conflicting values for option --verbose"),
+            (["--verbose", "-v", "src"], twice), (["-v", "--no-verbose", "src"], conflict),
             (["-v", "--no-verbose", "src"], conflict),
             (["--no-verbose", "-v", "src"], conflict), (["-qv", "--no-verbose", "src"], conflict),
             (["-o", "a", "--output", "b", "src"], "option --output was given twice"),
@@ -551,7 +555,6 @@ end
             (["-x"], "unknown option -x; use -- before a positional starting with -"),
             (["-xv"], "unknown option -xv; use -- before a positional starting with -"),
             (["-vx", "src"], "unknown option -x in -vx"),
-            (["-v=1", "src"], "unknown option -= in -v=1"),
             (["src", "-o"], "missing value for --output"),
             (["src", "-vo"], "missing value for --output"),
             (["-o", "--verbose", "src"], "missing value for --output"),
@@ -776,14 +779,14 @@ end
     @test cmd2.dry_run === false
 
     err_conflict = try
-        Arguably.parse(RenamedOptions, ["--identity=key", "--custom=false", "-d"])
+        Arguably.parse(RenamedOptions, ["--identity=key", "--no-custom", "-d"])
     catch err
         err
     end
     @test err_conflict isa Arguably.CLIError
-    @test err_conflict.message == "conflicting values for option --custom"
+    @test err_conflict.message == "option --custom and --no-custom conflict"
 
-    cmd4 = Arguably.parse(RenamedOptions, ["--identity=key", "--custom=false"])
+    cmd4 = Arguably.parse(RenamedOptions, ["--identity=key", "--no-custom"])
     @test cmd4.identity_file == "key"
     @test cmd4.dry_run === false
 
@@ -902,8 +905,8 @@ end
 
     @test_throws Arguably.CLIError("invalid value \"0\" for --port", "srv") Arguably.parse(FieldHooks, ["0x0a", "--port", "0"]; program = "srv")
     @test_throws Arguably.CLIError("invalid value \"65536\" for --port", "srv") Arguably.parse(FieldHooks, ["0x0a", "--port", "65536"]; program = "srv")
-    @test_throws Arguably.CLIError("invalid value \"-5ms\" for --timeout", "srv") Arguably.parse(FieldHooks, ["0x0a", "--timeout", "-5ms"]; program = "srv")
-    @test_throws Arguably.CLIError("invalid value \"-1\" for --tags", "srv") Arguably.parse(FieldHooks, ["0x0a", "--tags", "1", "--tags", "-1"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"-5ms\" for --timeout", "srv") Arguably.parse(FieldHooks, ["0x0a", "--timeout=-5ms"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"-1\" for --tags", "srv") Arguably.parse(FieldHooks, ["0x0a", "--tags", "1", "--tags=-1"]; program = "srv")
     @test_throws Arguably.CLIError("invalid value \"0\" for --maybe-limit", "srv") Arguably.parse(FieldHooks, ["0x0a", "--maybe-limit", "0"]; program = "srv")
 
     # Vector positional validation failure.
@@ -912,7 +915,7 @@ end
     # Conversion error boundary: ArgumentError / DomainError -> CLIError, CLIError preserved, MethodError / TypeError surface.
     @test_throws Arguably.CLIError("invalid value \"10\" for id (expected Int64)", "srv") Arguably.parse(FieldHooks, ["10"]; program = "srv")
     @test_throws Arguably.CLIError("expected milliseconds ending in ms", "srv") Arguably.parse(FieldHooks, ["0x0a", "--timeout", "250"]; program = "srv")
-    @test_throws Arguably.CLIError("invalid value \"-1\" for --domain-err (expected Int64)", "srv") Arguably.parse(HookErrors, ["1", "--domain-err", "-1"]; program = "srv")
+    @test_throws Arguably.CLIError("invalid value \"-1\" for --domain-err (expected Int64)", "srv") Arguably.parse(HookErrors, ["1", "--domain-err=-1"]; program = "srv")
     @test_throws MethodError Arguably.parse(HookErrors, ["bad"])
     @test_throws TypeError Arguably.parse(HookErrors, ["1", "--bad-validate", "2"])
 end
@@ -1015,16 +1018,15 @@ end
     @test cmd.tags == ["t1", "t2", "t3", "t4"]
     @test cmd.dry_run === true
 
-    cmd2 = Arguably.parse(LongAliasOptions, ["--dest=b.txt", "--check=false"])
+    cmd2 = Arguably.parse(LongAliasOptions, ["--dest=b.txt"])
     @test cmd2.output_file == "b.txt"
     @test cmd2.tags == String[]
     @test cmd2.dry_run === false
 
-    cmd3 = Arguably.parse(LongAliasOptions, ["--out=c.txt", "--check=1"])
+    cmd3 = Arguably.parse(LongAliasOptions, ["--out=c.txt", "--check"])
     @test cmd3.dry_run === true
 
-    cmd4 = Arguably.parse(LongAliasOptions, ["--out=d.txt", "--simulate=0"])
-    @test cmd4.dry_run === false
+    @test_throws "flag --simulate does not take a value" Arguably.parse(LongAliasOptions, ["--out=d.txt", "--simulate=0"])
 
     for (argv, message) in (
             (["--output-file", "a", "--out", "b"], "option --out was given twice"),
@@ -1035,9 +1037,8 @@ end
             (["--out", "a", "--no-dry-run", "--simulate"], "option --dry-run and --no-dry-run conflict"),
             (["--out", "a", "--simulate", "--dry-run"], "option --dry-run was given twice"),
             (["--out", "a", "--dry-run", "--simulate"], "option --simulate was given twice"),
-            (["--out", "a", "--simulate", "--dry-run=false"], "conflicting values for option --dry-run"),
-            (["--out", "a", "--simulate", "--check=false"], "conflicting values for option --dry-run"),
-            (["--out", "a", "--simulate=false", "--no-dry-run"], "option --no-dry-run was given twice"),
+            (["--out", "a", "--simulate", "--dry-run=false"], "flag --dry-run does not take a value"),
+            (["--out", "a", "--simulate=false"], "flag --simulate does not take a value"),
             (["--out", "a", "--no-simulate"], "unknown option --no-simulate"),
         )
         err = try

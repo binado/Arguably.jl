@@ -127,6 +127,9 @@ end
             (["-x"], "unknown option -x; use -- before a positional starting with -"),
             (["-vx"], "unknown option -x in -vx"),
             (["src", "-o"], "missing value for --output"),
+            (["-o", "-x", "src"], "unknown option -x; use --output=-x to pass it as a value"),
+            (["-l", "-3", "src"], "unexpected argument -3 for --level; use --level=-3"),
+            (["-v=1", "src"], "flag --verbose does not take a value"),
         )
         @test Arguably.main(handler, Fetch, argv; out, err, color = :never) == 2
         @test String(take!(err)) == "fetch: $message\nTry 'fetch --help' for more information.\n"

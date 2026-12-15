@@ -61,6 +61,7 @@ _misplaced_marker(marker) =
     @positional name::Type parser=f validate=pred
     @positional name::Type value_name="NAME"
     @positional name::Type = default hint=:file
+    @positional name::Type allow_negative
 
 Mark a positional argument inside an [`@command`](@ref) struct. Positionals are
 read in declaration order and are required unless a default is given, the field
@@ -80,6 +81,10 @@ A trailing `value_name="NAME"` overrides the placeholder shown in help output
 without changing parsing, diagnostics, or the struct field name. A trailing
 `hint=:file`, `hint=:directory` or `hint=:none` sets the shell completion hint
 for the field, overriding [`Arguably.completion_hint`](@ref).
+
+An argument that starts with `-` is an option, not a value. Bare `allow_negative`
+lets this positional take negative numbers such as `-3` or `-.5`; any other
+dash-led argument still needs `--` before it.
 """
 macro positional(args...)
     return _misplaced_marker("@positional")
@@ -97,6 +102,7 @@ end
     @option name::Type = default parser=f validate=pred
     @option name::Type = default value_name="NAME" hidden
     @option name::Type = default hint=:file
+    @option name::Type = default allow_negative
 
 Mark a named `--name value` argument inside an [`@command`](@ref) struct. Underscores
 in `name` become hyphens by default; pass `long="custom-name"` to override the
@@ -108,13 +114,11 @@ last value does not win.
 
 When the resolved field type is exact `Bool` (including aliases such as
 `const Switch = Bool`), `@option` defines a Boolean switch set with `--name`
-and cleared with `--no-name`, defaulting to `false` unless specified. The
-positive spelling also accepts an attached Boolean value (`--name=true`,
-`--name=false`, `--name=1`, `--name=0`), while `--name` never consumes the
-following argument and `--no-name` does not take a value. Passing a
-space-separated Boolean value (`--name false`) enables the switch and leaves
-`false` for positional parsing. Use `--name=false` or `--no-name` instead. Giving opposite values is reported
-as a conflict, and repeating the same effective value is reported as given
+and cleared with `--no-name`, defaulting to `false` unless specified. Switches
+never take a value: `--name=true` and `-n=1` are errors, and `--name` does not
+consume the following argument, so `--name false` sets the switch and leaves
+`false` for positional parsing. Giving `--name` and `--no-name` together is
+reported as a conflict, and repeating the same spelling is reported as given
 twice.
 
 Options typed as `Union{Nothing, Bool}`, `Vector{Bool}`, or positional
@@ -132,7 +136,8 @@ appending them in order. Repeating the option still appends, so
 inside quotes, and shell completion of partial delimited segments is deferred.
 
 A trailing `short='n'` (or bare `short` to use the first letter of `name`) also
-accepts `-n value` and `-nvalue` (or sets a Boolean switch with `-n`; there is no
+accepts `-n value`, `-nvalue` and `-n=value` (a single `=` right after the letter
+is dropped, so `-n==x` gives `=x`) (or sets a Boolean switch with `-n`; there is no
 short form that clears a switch). Short switches can be bundled, as in `-nq`,
 and the last letter of a bundle may be an option that takes a value. The alias
 must be an ASCII letter other than `h`, and unique within the command.
@@ -141,8 +146,8 @@ A trailing `long="custom-name"` overrides the derived `--name` spelling (and
 `--no-custom-name` for Boolean switches) without changing the Julia field name.
 A trailing `aliases=("alias",)` or `aliases=("alias1", "alias2")` registers
 additional `--alias` spellings for the option without changing the Julia field
-name or help output. For Boolean switches, aliases accept `--alias` and
-`--alias=VALUE` without generating `--no-alias` negative forms. Aliases must
+name or help output. For Boolean switches, aliases accept `--alias` without
+generating `--no-alias` negative forms. Aliases must
 follow the same naming rules as long option names and must not collide with any
 option, alias, `--help`, or generated `--no-...` flag.
 
@@ -159,6 +164,11 @@ normally. Hiding a required option does not make it optional.
 
 A trailing `hint=:file`, `hint=:directory` or `hint=:none` sets the shell
 completion hint for the field, overriding [`Arguably.completion_hint`](@ref).
+
+A value that starts with `-` is read as an option. After `--name`, an undeclared
+dash-led token is an error and a negative number is accepted only when the
+field has bare `allow_negative`. Attached forms (`--name=-5`, `-n-5`) always take
+their text verbatim. Boolean switches cannot use `allow_negative`.
 """
 macro option(args...)
     return _misplaced_marker("@option")
@@ -192,6 +202,7 @@ function _field_attributes(kind, settings)
     hidden = false
     hint = nothing
     delimiter = nothing
+    allow_negative = false
     seen = Set{Symbol}()
     for setting in settings
         name, has_value, value = _parse_field_setting(setting)
@@ -245,12 +256,15 @@ function _field_attributes(kind, settings)
             kind === :positional && throw(ArgumentError("positional arguments cannot have a delimiter"))
             has_value || throw(ArgumentError("delimiter requires a character such as delimiter=','"))
             delimiter = value
+        elseif name === :allow_negative
+            has_value && throw(ArgumentError("allow_negative does not take a value; write allow_negative without ="))
+            allow_negative = true
         else
             throw(ArgumentError("unknown field setting: $setting"))
         end
         push!(seen, name)
     end
-    return (; short, infer_short, long, aliases, required, parser, validate, value_name, hidden, hint, delimiter)
+    return (; short, infer_short, long, aliases, required, parser, validate, value_name, hidden, hint, delimiter, allow_negative)
 end
 
 """
@@ -268,7 +282,8 @@ long option aliases, `required` on vector fields to require at least one value,
 `delimiter=','` on vector options to split each supplied value on a `Char`, and
 bare `hidden` to omit them from help and
 completion suggestions. Positionals and options also accept trailing
-`parser=f`, `validate=pred`, `value_name="NAME"`, and `hint=:file` settings.
+`parser=f`, `validate=pred`, `value_name="NAME"`, and `hint=:file` settings, and
+bare `allow_negative` to accept negative numbers as values.
 
 The function form generates a command type (e.g. `sync_files` becomes `SyncFiles`)
 and a method that forwards an instance to the original function. Pass both to
@@ -362,6 +377,7 @@ function _struct_command(definition)
         hidden = attrs.hidden
         hint = attrs.hint
         delimiter = attrs.delimiter
+        allow_negative = attrs.allow_negative
         has_default = declaration isa Expr && declaration.head === :(=)
         attrs.required && has_default &&
             throw(ArgumentError("required cannot be combined with a default value"))
@@ -392,9 +408,9 @@ function _struct_command(definition)
             :(() -> $(declaration.args[2])) :
             :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
         spec_expr = if kind === :positional
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name, hint = $hint))
+            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name, hint = $hint, allow_negative = $allow_negative))
         else
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter, allow_negative = $allow_negative))
         end
         push!(specs.args, spec_expr)
         description = ""
