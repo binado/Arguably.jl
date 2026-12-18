@@ -476,4 +476,61 @@ end
     end
 end
 
+@testset "Standalone CommandSchema and partial help" begin
+    view_schema = Arguably.CommandSchema(
+        (
+            Arguably.PositionalSpec(:input, String; description = "Input path."),
+            Arguably.OptionSpec(:output_file, String; short = 'o', description = "Output path."),
+            Arguably.OptionSpec(:verbose, Bool; short = 'v', description = "Verbose output."),
+        );
+        description = "Process an input file.",
+    )
+    rendered = Arguably.help(view_schema)
+    @test startswith(rendered, "Process an input file.\n\nUsage: command [OPTIONS] --output-file <String> <input>\n")
+    @test occursin("  -o, --output-file <String>", rendered)
+
+    io = IOBuffer()
+    @test Arguably.help(io, view_schema; program = "proc", long = false) === nothing
+    short_rendered = String(take!(io))
+    @test startswith(short_rendered, "Process an input file.\n\nUsage: proc [OPTIONS] --output-file <String> <input>\n")
+
+    # type=Nothing with empty description must not render Core.Nothing's docstring.
+    no_desc = Arguably.CommandSchema((Arguably.OptionSpec(:port, Int),))
+    @test startswith(Arguably.help(no_desc), "Usage: command --port <Int64>\n")
+
+    # Typed CommandSchema falls back to type docstring when description is empty, and overrides when non-empty.
+    typed_fallback = Arguably.CommandSchema(ExportCatalog, (Arguably.OptionSpec(:output_file, String),))
+    @test startswith(Arguably.help(typed_fallback), "Export catalog data.\n\nUsage: export-catalog --output-file <String>\n")
+    typed_override = Arguably.CommandSchema(
+        ExportCatalog,
+        (Arguably.OptionSpec(:output_file, String),);
+        description = "Custom summary.",
+    )
+    @test startswith(Arguably.help(typed_override), "Custom summary.\n\nUsage: export-catalog --output-file <String>\n")
+
+    # partial=true folds options without defaults into [OPTIONS] while keeping positionals.
+    @test startswith(Arguably.help(Required; partial = true), "Usage: required [OPTIONS]\n")
+    @test startswith(Arguably.help(Publish; partial = true), "Usage: publish [OPTIONS] <file>\n")
+    @test startswith(Arguably.help(view_schema; partial = true), "Process an input file.\n\nUsage: command [OPTIONS] <input>\n")
+
+    io_partial = IOBuffer()
+    @test Arguably.help(io_partial, view_schema; program = "proc", partial = true) === nothing
+    @test startswith(String(take!(io_partial)), "Process an input file.\n\nUsage: proc [OPTIONS] <input>\n")
+
+    # A command with no visible options does not gain [OPTIONS] under partial=true.
+    positional_only = Arguably.CommandSchema((Arguably.PositionalSpec(:input, String),))
+    @test startswith(Arguably.help(positional_only; partial = true), "Usage: command <input>\n")
+
+    # Throwing default thunks must not be evaluated during partial=true help.
+    help_default_calls[] = 0
+    throwing_schema = Arguably.CommandSchema(
+        (
+            Arguably.OptionSpec(:dest, String; default = throwing_default),
+            Arguably.OptionSpec(:required_opt, String),
+        )
+    )
+    @test startswith(Arguably.help(throwing_schema; partial = true), "Usage: command [OPTIONS]\n")
+    @test help_default_calls[] == 0
+end
+
 end

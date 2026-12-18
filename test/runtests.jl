@@ -1,4 +1,5 @@
 include("quality.jl")
+include("schemas.jl")
 include("macros.jl")
 include("functions.jl")
 include("parser.jl")
