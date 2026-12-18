@@ -308,19 +308,17 @@ function _write_usage_lead(io, program; first::Bool, indent)
     return nothing
 end
 
-_is_usage_required(spec, partial::Bool) = !partial && _is_required(spec)
-
-function _write_command_usage(io, program, positionals, options, theme, partial::Bool)
+function _write_command_usage(io, program, positionals, options, theme)
     indent = _usage_indent()
     _write_usage_lead(io, program; first = true, indent)
-    if any(spec -> !_is_usage_required(spec, partial), options)
+    if any(entry -> !entry.required, options)
         print(io, " ")
         printstyled(io, "[OPTIONS]"; color = theme.highlight)
     end
-    for spec in options
-        _is_usage_required(spec, partial) || continue
+    for entry in options
+        entry.required || continue
         print(io, " ")
-        _print_spans(io, _option_spans(spec; usage = true), theme)
+        _print_spans(io, _option_spans(entry.spec; usage = true), theme)
     end
     for spec in positionals
         print(io, " ")
@@ -344,8 +342,22 @@ function _write_group_usage(io, program, theme)
     return nothing
 end
 
-function _visible_options(schema::CommandSchema)
-    return [spec for spec in schema.specs if !(spec isa PositionalSpec) && !spec.hidden]
+function _collect_visible_options!(options, schema::CommandSchema, partial::Bool)
+    for spec in schema.specs
+        if spec isa PositionalSpec
+            continue
+        elseif spec isa FlattenSpec
+            _collect_visible_options!(options, spec.schema, partial || spec.partial)
+        elseif !spec.hidden
+            push!(options, (spec = spec, required = !partial && _is_required(spec)))
+        end
+    end
+    return options
+end
+
+function _visible_options(schema::CommandSchema, partial::Bool = false)
+    options = NamedTuple{(:spec, :required), Tuple{ArgumentSpec, Bool}}[]
+    return _collect_visible_options!(options, schema, partial)
 end
 
 function _write_help(io, schema::GroupSchema, program, theme, long::Bool, partial::Bool = false)
@@ -359,9 +371,9 @@ end
 
 function _write_help(io, schema::CommandSchema, program, theme, long::Bool, partial::Bool = false)
     positionals = [spec for spec in schema.specs if spec isa PositionalSpec]
-    options = _visible_options(schema)
+    options = _visible_options(schema, partial)
     _write_about(io, schema)
-    _write_command_usage(io, program, positionals, options, theme, partial)
+    _write_command_usage(io, program, positionals, options, theme)
     if !isempty(positionals)
         _help_section(io, "Arguments:")
         entries = _HelpEntry[]
@@ -372,7 +384,8 @@ function _write_help(io, schema::CommandSchema, program, theme, long::Bool, part
     end
     _help_section(io, "Options:")
     entries = _HelpEntry[]
-    for spec in options
+    for entry in options
+        spec = entry.spec
         push!(entries, _HelpEntry(_option_spans(spec), spec.description, _entry_choices(spec)))
     end
     push!(entries, _help_option_entry(long))
