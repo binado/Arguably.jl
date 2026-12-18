@@ -19,6 +19,7 @@ CurrentModule = Arguably
 Arguably.CommandSchema
 Arguably.OptionSpec
 Arguably.PositionalSpec
+Arguably.Partial
 Arguably.Unset
 Arguably.unset
 Arguably.schema
