@@ -261,6 +261,16 @@ _is_required(spec::PositionalSpec) = isnothing(spec.default)
 _is_required(spec::OptionSpec) = isnothing(spec.default)
 _is_required(::FlagSpec) = false
 
+function _collect_option_spellings!(option_names::Set{String}, spec::Union{OptionSpec, FlagSpec})
+    spellings = spec isa FlagSpec ? (spec.long, spec.aliases..., spec.negated) : (spec.long, spec.aliases...)
+    isnothing(spec.short) || (spellings = (spellings..., "-$(spec.short)"))
+    for option in spellings
+        option in option_names && throw(ArgumentError("duplicate or reserved option $option"))
+        push!(option_names, option)
+    end
+    return option_names
+end
+
 abstract type CLISchema end
 
 """
@@ -268,7 +278,8 @@ abstract type CLISchema end
     Arguably.CommandSchema(specs; description="")
 
 Construct a validated command schema from a tuple or vector of
-[`Arguably.PositionalSpec`](@ref) and [`Arguably.OptionSpec`](@ref) values.
+[`Arguably.PositionalSpec`](@ref), [`Arguably.OptionSpec`](@ref), and
+[`Arguably.FlattenSpec`](@ref) values.
 When `type` is omitted, it defaults to `Nothing`.
 
 Bind a schema in a `const` and return it from [`Arguably.schema`](@ref) so
@@ -303,12 +314,7 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
                 end
                 repeated = _is_repeated(spec)
             else
-                spellings = spec isa FlagSpec ? (spec.long, spec.aliases..., spec.negated) : (spec.long, spec.aliases...)
-                isnothing(spec.short) || (spellings = (spellings..., "-$(spec.short)"))
-                for option in spellings
-                    option in option_names && throw(ArgumentError("duplicate or reserved option $option"))
-                    push!(option_names, option)
-                end
+                _collect_option_spellings!(option_names, spec)
             end
         end
         return new{T, typeof(resolved)}(type, resolved, description)
@@ -322,7 +328,7 @@ function CommandSchema(
     ) where {T}
     spec_tuple = Tuple(specs)
     all(spec -> spec isa ArgumentSpec, spec_tuple) ||
-        throw(ArgumentError("CommandSchema specs must be PositionalSpec or OptionSpec values"))
+        throw(ArgumentError("CommandSchema specs must be PositionalSpec, OptionSpec, or FlattenSpec values"))
     return CommandSchema(type, spec_tuple, String(description))
 end
 
@@ -331,6 +337,59 @@ function CommandSchema(
         description::AbstractString = "",
     )
     return CommandSchema(Nothing, specs; description)
+end
+
+struct FlattenSpec{S <: CommandSchema, B} <: ArgumentSpec
+    field::Symbol
+    schema::S
+    partial::Bool
+    build::B
+end
+
+"""
+    Arguably.FlattenSpec(field::Symbol, child::Union{Type, CommandSchema}; partial::Bool = false, build = nothing)
+
+Embed the options of a child [`Arguably.CommandSchema`](@ref) (or a type with an
+[`Arguably.schema`](@ref) method) into a parent [`Arguably.CommandSchema`](@ref) under
+`field`.
+
+The child schema must contain only options (no [`Arguably.PositionalSpec`](@ref)s or
+subcommand groups), and its option spellings must not collide with the parent or other
+flattened schemas.
+
+Keyword arguments mirror [`@flatten`](@ref):
+- `partial::Bool = false`: when `true`, always parse the child as an
+  [`Arguably.Partial`](@ref) even during a full parse of the parent.
+- `build = nothing`: optional callable applied to the parsed child value (or
+  `Partial` when `partial=true`) before constructing the parent command.
+"""
+function FlattenSpec(
+        field::Symbol,
+        child::Union{Type, CommandSchema};
+        partial::Bool = false,
+        build::B = nothing,
+    ) where {B}
+    resolved_schema = child isa CommandSchema ? child : schema(child)
+    resolved_schema isa CommandSchema ||
+        throw(ArgumentError("flattened child must be a CommandSchema or @command type, got $(typeof(resolved_schema))"))
+    _validate_option_only(resolved_schema)
+    return FlattenSpec{typeof(resolved_schema), B}(field, resolved_schema, partial, build)
+end
+
+function _validate_option_only(s::CommandSchema)
+    for spec in s.specs
+        spec isa PositionalSpec &&
+            throw(ArgumentError("flattened child schema cannot contain positional arguments"))
+        spec isa FlattenSpec && _validate_option_only(spec.schema)
+    end
+    return s
+end
+
+function _collect_option_spellings!(option_names::Set{String}, spec::FlattenSpec)
+    for child_spec in spec.schema.specs
+        _collect_option_spellings!(option_names, child_spec)
+    end
+    return option_names
 end
 
 struct GroupSchema{T, C <: Tuple{Vararg{Pair{String, <:Type}}}} <: CLISchema
