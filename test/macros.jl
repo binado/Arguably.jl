@@ -44,7 +44,7 @@ using .ImportedCommands
 @subcommands CatalogTool Inspect ExportCatalog
 
 @testset "Public API" begin
-    for sym in (:CLIError, :ColorTheme, :CommandSchema, :HelpRequested, :OptionSpec, :PositionalSpec, :Unset, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value, :schema, :unset)
+    for sym in (:CLIError, :ColorTheme, :CommandSchema, :HelpRequested, :OptionSpec, :Partial, :PositionalSpec, :Unset, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value, :schema, :unset)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
