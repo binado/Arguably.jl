@@ -2,6 +2,56 @@ struct _HelpTarget{S <: CLISchema}
     schema::S
     program::String
     long::Bool
+    partial::Bool
+end
+
+"""
+    Arguably.Partial{T, NT<:NamedTuple}
+
+Typed result returned by [`Arguably.parse`](@ref) with `partial=true`.
+
+Each declared field of type `F` in the schema has type `Union{Unset, F}`, using
+[`Arguably.unset`](@ref) for omitted arguments so nullable fields (`Union{Nothing, F}`)
+can distinguish omission from an explicit `nothing`.
+
+Dot access and `propertynames(p)` expose all declared fields (including unset ones), while
+`pairs(p)` iterates only `field => value` pairs for explicitly supplied assignments.
+"""
+struct Partial{T, NT <: NamedTuple}
+    values::NT
+end
+
+Base.getproperty(p::Partial, name::Symbol) = getproperty(getfield(p, :values), name)
+Base.propertynames(p::Partial, private::Bool = false) = keys(getfield(p, :values))
+Base.pairs(p::Partial) = (k => v for (k, v) in pairs(getfield(p, :values)) if v !== unset)
+Base.:(==)(a::Partial{T}, b::Partial{T}) where {T} = getfield(a, :values) == getfield(b, :values)
+Base.hash(p::Partial{T}, h::UInt) where {T} = hash(getfield(p, :values), hash(T, h))
+
+function Base.show(io::IO, p::Partial{T}) where {T}
+    print(io, "Partial{", T, "}(")
+    first_item = true
+    for (k, v) in pairs(p)
+        first_item || print(io, ", ")
+        first_item = false
+        print(io, k, "=")
+        show(io, v)
+    end
+    print(io, ")")
+    return nothing
+end
+
+_spec_type(::FlagSpec) = Bool
+_spec_type(spec::ArgumentSpec) = spec.type
+
+function _partial_result(schema::CommandSchema{T}, values::Vector{Any}) where {T}
+    specs = schema.specs
+    names = map(spec -> spec.field, specs)
+    types = Tuple{map(spec -> Union{Unset, _spec_type(spec)}, specs)...}
+    NT = NamedTuple{names, types}
+    assigned = ntuple(length(specs)) do idx
+        isassigned(values, idx) ? convert(_spec_type(specs[idx]), values[idx]) : unset
+    end
+    return Partial{T, NT}(NT(assigned))
 end
 
 function _convert_argument(T::Type, text::AbstractString, label, parser = nothing)
@@ -40,38 +90,51 @@ function _push_argument!(values, idx, spec, text, label)
 end
 
 """
-    Arguably.parse(T, argv=ARGS; program=Arguably._kebab_case(nameof(T)))
+    Arguably.parse(T, argv=ARGS; program=Arguably._kebab_case(nameof(T)), partial=false)
+    Arguably.parse(schema::CommandSchema, argv=ARGS; program=..., partial=false)
 
 Return a typed command without printing, exiting, or running it.
-Accepts a `@command` struct type or a `@subcommands` group type.
+Accepts a `@command` struct type, a `@subcommands` group type, or a [`Arguably.CommandSchema`](@ref).
+When `partial=true`, return an [`Arguably.Partial`](@ref) containing only explicitly supplied
+arguments without evaluating defaults, checking required fields, or constructing `T`.
 Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested`](@ref) for `--help`.
 """
-function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
-    result = _parse(schema(T), argv, program)
-    result isa _HelpTarget && throw(HelpRequested(_render_help(result.schema, result.program, result.long)))
+function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), partial::Bool = false) where {T}
+    return _parse_public(schema(T), argv, program, partial)
+end
+
+function parse(schema::CommandSchema, argv = ARGS; program = _default_program(schema), partial::Bool = false)
+    return _parse_public(schema, argv, program, partial)
+end
+
+function _parse_public(schema::CLISchema, argv, program, partial::Bool)
+    result = _parse(schema, argv, program, partial)
+    result isa _HelpTarget &&
+        throw(HelpRequested(_render_help(result.schema, result.program, result.long; partial = result.partial)))
     return result
 end
 
-function _parse(schema::CLISchema, argv, program)
+function _parse(schema::CLISchema, argv, program, partial::Bool = false)
     try
-        return _parse_schema(schema, argv, program)
+        return _parse_schema(schema, argv, program, partial)
     catch err
         err isa CLIError && isnothing(err.program) || rethrow()
         throw(CLIError(err.message, string(program)))
     end
 end
 
-function _parse_schema(group::GroupSchema, argv, program)
+function _parse_schema(group::GroupSchema, argv, program, partial::Bool = false)
+    partial && throw(ArgumentError("partial parsing is not supported for @subcommands group schemas"))
     args = collect(argv)
     if isempty(args)
-        return _HelpTarget(group, string(program), true)
+        return _HelpTarget(group, string(program), true, false)
     elseif first(args) in ("-h", "--help")
-        return _HelpTarget(group, string(program), first(args) != "-h")
+        return _HelpTarget(group, string(program), first(args) != "-h", false)
     end
     name = first(args)
     for (subname, command) in group.commands
         if subname == name
-            return _parse(schema(command), @view(args[2:end]), "$program $subname")
+            return _parse(schema(command), @view(args[2:end]), "$program $subname", false)
         end
     end
     throw(CLIError("unknown command $(repr(name))"))
@@ -148,7 +211,7 @@ function _option_value(args, i, spec, name, shorts, options)
     throw(CLIError("missing value for $name"))
 end
 
-function _parse_schema(schema::CommandSchema, argv, program)
+function _walk_tokens!(values, schema::CommandSchema, argv, program, partial::Bool)
     specs = schema.specs
     positional = findall(spec -> spec isa PositionalSpec, specs)
     options = Dict{String, Tuple{Int, Bool}}()
@@ -162,7 +225,6 @@ function _parse_schema(schema::CommandSchema, argv, program)
         isnothing(spec.short) || (shorts[spec.short] = (spec.long, spec isa OptionSpec))
         spec isa FlagSpec && (options[spec.negated] = (idx, false))
     end
-    values = Vector{Any}(undef, length(specs))
     args = collect(argv)
     next_positional = 1
     stop_options = false
@@ -173,7 +235,7 @@ function _parse_schema(schema::CommandSchema, argv, program)
         if kind === :stop
             stop_options = true
         elseif kind === :help
-            return _HelpTarget(schema, string(program), arg != "-h")
+            return _HelpTarget(schema, string(program), arg != "-h", partial)
         elseif kind === :short
             splice!(args, i, _expand_short(arg, shorts))
             continue
@@ -219,6 +281,17 @@ function _parse_schema(schema::CommandSchema, argv, program)
         end
         i += 1
     end
+    return nothing
+end
+
+function _parse_schema(schema::CommandSchema, argv, program, partial::Bool = false)
+    !partial && schema.type === Nothing &&
+        throw(ArgumentError("cannot construct a command for a CommandSchema with type Nothing; pass partial=true"))
+    specs = schema.specs
+    values = Vector{Any}(undef, length(specs))
+    help_target = _walk_tokens!(values, schema, argv, program, partial)
+    help_target isa _HelpTarget && return help_target
+    partial && return _partial_result(schema, values)
     for (idx, spec) in pairs(specs)
         isassigned(values, idx) && continue
         if _is_required(spec)
