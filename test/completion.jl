@@ -255,4 +255,59 @@ end
     @test Arguably.completion(typed_schema, :bash) == Arguably.completion(HTTPServer, :bash)
 end
 
+@command struct FlattenCompletionLeaf
+    @option config_file::String
+    @option verbose::Bool short = 'v'
+    @option secret::String = "x" hidden
+end
+
+Arguably.completion_hint(::Type{FlattenCompletionLeaf}, ::Val{:config_file}) = :file
+
+@command struct FlattenCompletionMid
+    @option cache_dir::String = "/tmp"
+    @flatten leaf::FlattenCompletionLeaf
+end
+
+Arguably.completion_hint(::Type{FlattenCompletionMid}, ::Val{:cache_dir}) = :directory
+
+@command struct FlattenCompletionParent
+    @positional target::String
+    @option dry_run::Bool
+    @flatten mid::FlattenCompletionMid
+    @option output::String
+end
+
+@testset "Flattened options and child hints in completion" begin
+    for shell in (:bash, :zsh)
+        script = Arguably.completion(FlattenCompletionParent, shell; program = "flat-tool")
+        # Child-defined completion_hint methods are honored for flattened and nested-flattened options.
+        @test occursin("0:--config-file) mode=file ;;", script)
+        @test occursin("0:--cache-dir) mode=directory ;;", script)
+        # Hidden child options are omitted from suggestions.
+        @test !occursin("'--secret'", script)
+        # Visible options appear once in declaration order in the generated option list.
+        dry_idx = findfirst("--dry-run", script)
+        cache_idx = findfirst("--cache-dir", script)
+        cfg_idx = findfirst("--config-file", script)
+        v_idx = findfirst("-v", script)
+        out_idx = findfirst("--output", script)
+        @test !isnothing(dry_idx) && !isnothing(cache_idx) && !isnothing(cfg_idx) && !isnothing(v_idx) && !isnothing(out_idx)
+        @test first(dry_idx) < first(cache_idx) < first(cfg_idx) < first(v_idx) < first(out_idx)
+    end
+
+    # Programmatic FlattenSpec also preserves child completion_hint.
+    prog_schema = Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:leaf, FlattenCompletionLeaf),
+            Arguably.OptionSpec(:mode, OutputFormat; default = json),
+        )
+    )
+    for shell in (:bash, :zsh)
+        script = Arguably.completion(prog_schema, shell; program = "prog-flat")
+        @test occursin("0:--config-file) mode=file ;;", script)
+        @test occursin("0:--mode) values=('json' 'csv'); mode=choices ;;", script)
+        @test !occursin("'--secret'", script)
+    end
+end
+
 end

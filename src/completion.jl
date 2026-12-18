@@ -40,6 +40,17 @@ function _completion_model(group::GroupSchema)
     return _build_completion_model(commands, subcommand_names)
 end
 
+function _collect_completion_specs!(out, cmd_schema::CommandSchema)
+    for spec in cmd_schema.specs
+        if spec isa FlattenSpec
+            _collect_completion_specs!(out, spec.schema)
+        else
+            push!(out, (spec = spec, owner = cmd_schema.type))
+        end
+    end
+    return out
+end
+
 function _build_completion_model(commands, subcommand_names)
     cmd_entries = _CommandCompletion[]
     option_values = String[]
@@ -49,7 +60,9 @@ function _build_completion_model(commands, subcommand_names)
         flag_letters = value_letters = ""
         position = 0
         repeated_position = nothing
-        for spec in cmd_schema.specs
+        specs_with_owners = NamedTuple{(:spec, :owner), Tuple{ArgumentSpec, Type}}[]
+        _collect_completion_specs!(specs_with_owners, cmd_schema)
+        for (; spec, owner) in specs_with_owners
             if spec isa PositionalSpec
                 target = "$idx:$position"
                 _is_repeated(spec) && (repeated_position = position)
@@ -75,9 +88,9 @@ function _build_completion_model(commands, subcommand_names)
                 end
                 push!(option_values, target)
             end
-            hint = isnothing(spec.hint) ? completion_hint(cmd_schema.type, Val(spec.field)) : spec.hint
+            hint = isnothing(spec.hint) ? completion_hint(owner, Val(spec.field)) : spec.hint
             hint in (:none, :file, :directory) ||
-                throw(ArgumentError("invalid completion hint $(repr(hint)) for $(cmd_schema.type).$(spec.field)"))
+                throw(ArgumentError("invalid completion hint $(repr(hint)) for $(owner).$(spec.field)"))
             allowed = _field_choices(spec)
             if !isempty(allowed)
                 push!(metadata_cases, "        $target) values=($(_shell_words(allowed))); mode=choices ;;")
