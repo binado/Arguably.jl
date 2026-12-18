@@ -36,10 +36,10 @@ colors. Handler output is unaffected.
 """
 function main(handler, ::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), out = stdout, err = stderr, color = :auto, theme::ColorTheme = ColorTheme()) where {T}
     _check_color(color)
-    schema = _schema(T)
-    _check_handler(handler, schema)
+    s = schema(T)
+    _check_handler(handler, s)
     parsed = try
-        _parse(schema, argv, program)
+        _parse(s, argv, program)
     catch exc
         if exc isa HelpRequested
             print(out, exc.text)

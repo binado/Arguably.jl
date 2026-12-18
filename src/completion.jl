@@ -105,7 +105,7 @@ function completion(io::IO, T::Type, shell::Symbol; program = _kebab_case(nameof
     shell in (:bash, :zsh) || throw(ArgumentError("unsupported completion shell: $shell"))
     occursin(_COMPLETION_PROGRAM, program) ||
         throw(ArgumentError("invalid completion program basename: $(repr(program))"))
-    model = _completion_model(_schema(T))
+    model = _completion_model(schema(T))
 
     # Encode the basename so e.g. foo-bar and foo_bar don't share shell functions.
     fn = "_arguably_" * bytes2hex(codeunits(program))

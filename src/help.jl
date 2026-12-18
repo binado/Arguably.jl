@@ -64,7 +64,7 @@ precedence. Without that property, styling is enabled on a terminal unless
 `TERM=dumb`. Use `theme` to customize placeholder colors.
 """
 function help(T::Type; program = _kebab_case(nameof(T)), long::Bool = true)
-    return _render_help(_schema(T), program, long)
+    return _render_help(schema(T), program, long)
 end
 
 function help(
@@ -76,7 +76,7 @@ function help(
         long::Bool = true,
     )
     _check_color(color)
-    return _help(io, _schema(T); program, color, theme, long)
+    return _help(io, schema(T); program, color, theme, long)
 end
 
 _render_help(schema::CLISchema, program, long::Bool) = sprint(_write_help, schema, program, ColorTheme(), long)
