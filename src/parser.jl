@@ -47,7 +47,7 @@ Accepts a `@command` struct type or a `@subcommands` group type.
 Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested`](@ref) for `--help`.
 """
 function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T))) where {T}
-    result = _parse(_schema(T), argv, program)
+    result = _parse(schema(T), argv, program)
     result isa _HelpTarget && throw(HelpRequested(_render_help(result.schema, result.program, result.long)))
     return result
 end
@@ -61,17 +61,17 @@ function _parse(schema::CLISchema, argv, program)
     end
 end
 
-function _parse_schema(schema::GroupSchema, argv, program)
+function _parse_schema(group::GroupSchema, argv, program)
     args = collect(argv)
     if isempty(args)
-        return _HelpTarget(schema, string(program), true)
+        return _HelpTarget(group, string(program), true)
     elseif first(args) in ("-h", "--help")
-        return _HelpTarget(schema, string(program), first(args) != "-h")
+        return _HelpTarget(group, string(program), first(args) != "-h")
     end
     name = first(args)
-    for (subname, command) in schema.commands
+    for (subname, command) in group.commands
         if subname == name
-            return _parse(_schema(command), @view(args[2:end]), "$program $subname")
+            return _parse(schema(command), @view(args[2:end]), "$program $subname")
         end
     end
     throw(CLIError("unknown command $(repr(name))"))

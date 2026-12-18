@@ -1,3 +1,20 @@
+"""
+    Arguably.Unset
+
+Singleton type of [`Arguably.unset`](@ref), used as a sentinel for omitted default
+values in [`Arguably.OptionSpec`](@ref) and [`Arguably.PositionalSpec`](@ref).
+"""
+struct Unset end
+
+"""
+    Arguably.unset
+
+Sentinel value indicating that no explicit default was supplied to
+[`Arguably.OptionSpec`](@ref) or [`Arguably.PositionalSpec`](@ref), allowing
+`default=nothing` to be distinguished from an omitted default.
+"""
+const unset = Unset()
+
 abstract type ArgumentSpec end
 
 function _check_completion_hint(hint)
@@ -15,6 +32,39 @@ function _check_delimiter(delimiter, type::Type)
     return delimiter
 end
 
+function _check_short(short)
+    isnothing(short) && return nothing
+    short isa Char && isascii(short) && isletter(short) ||
+        throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(short))"))
+    return short
+end
+
+function _check_long(long, field::Symbol)
+    spelling = if isnothing(long)
+        _kebab_field(field)
+    else
+        long isa AbstractString ||
+            throw(ArgumentError("long option name must be a string such as long=\"name\", got $(repr(long))"))
+        String(long)
+    end
+    occursin(_NAME_PATTERN, spelling) ||
+        throw(ArgumentError("invalid option name: $(repr(spelling))"))
+    return "--" * spelling
+end
+
+function _check_value_name(value_name)
+    isnothing(value_name) && return nothing
+    value_name isa AbstractString && !isempty(strip(value_name)) && !occursin(r"[\r\n]", value_name) ||
+        throw(ArgumentError("value_name must be a non-empty single-line string, got $(repr(value_name))"))
+    return String(value_name)
+end
+
+function _resolve_spec_default(::Type{T}, default, required::Bool) where {T}
+    default === unset && return _resolve_default(T, required)
+    required && throw(ArgumentError("required cannot be combined with a default value"))
+    return default isa Function ? default : () -> default
+end
+
 struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     field::Symbol
     type::Type
@@ -27,19 +77,46 @@ struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
     allow_negative::Bool
 end
 
+"""
+    Arguably.PositionalSpec(field::Symbol, type::Type; kwargs...)
+
+Describe a positional CLI argument for [`Arguably.CommandSchema`](@ref).
+
+Keyword arguments mirror [`@positional`](@ref):
+- `description::AbstractString = ""`: help text shown in usage output.
+- `default = Arguably.unset`: default value or zero-argument default factory; when `unset`,
+  `Union{Nothing, T}` defaults to `nothing`, `AbstractVector{T}` defaults to an empty
+  vector, and other types are required.
+- `required::Bool = false`: require at least one element for `AbstractVector{T}` fields.
+- `parser = nothing`: custom `text -> value` parser overriding [`Arguably.parse_value`](@ref).
+- `validate = nothing`: predicate `value -> Bool` checked after conversion.
+- `value_name = nothing`: placeholder string shown in help output.
+- `hint = nothing`: shell completion hint (`:file`, `:directory`, or `:none`).
+- `allow_negative::Bool = false`: accept negative numbers without `--`.
+"""
 function PositionalSpec(
         field::Symbol,
-        type::Type,
-        description::String,
-        default::D = nothing;
+        type::Type;
+        description::AbstractString = "",
+        default = unset,
+        required::Bool = false,
         parser::P = nothing,
         validate::V = nothing,
-        value_name::Union{Nothing, String} = nothing,
+        value_name = nothing,
         hint = nothing,
         allow_negative::Bool = false,
-    ) where {D <: Union{Nothing, Function}, P, V}
-    return PositionalSpec{D, P, V}(
-        field, type, description, default, parser, validate, value_name, _check_completion_hint(hint), allow_negative
+    ) where {P, V}
+    resolved_default = _resolve_spec_default(type, default, required)
+    return PositionalSpec{typeof(resolved_default), P, V}(
+        field,
+        type,
+        String(description),
+        resolved_default,
+        parser,
+        validate,
+        _check_value_name(value_name),
+        _check_completion_hint(hint),
+        allow_negative,
     )
 end
 
@@ -93,33 +170,61 @@ function _normalize_aliases(aliases)
     return Tuple(normalized)
 end
 
+"""
+    Arguably.OptionSpec(field::Symbol, type::Type; kwargs...)
+
+Describe a named `--option` CLI argument for [`Arguably.CommandSchema`](@ref).
+Fields of exact type `Bool` are converted to Boolean switches (`--name` / `--no-name`)
+when added to a `CommandSchema`.
+
+Keyword arguments mirror [`@option`](@ref):
+- `description::AbstractString = ""`: help text shown in usage output.
+- `default = Arguably.unset`: default value or zero-argument default factory; when `unset`,
+  `Union{Nothing, T}` defaults to `nothing`, `AbstractVector{T}` defaults to an empty
+  vector, and other types are required.
+- `required::Bool = false`: require at least one occurrence for `AbstractVector{T}` fields.
+- `short = nothing`: single ASCII letter short alias (such as `'v'`).
+- `long = nothing`: bare long option name without `--` (defaults to kebab-case of `field`).
+- `aliases = ()`: tuple or vector of bare long alias names without `--`.
+- `parser = nothing`: custom `text -> value` parser overriding [`Arguably.parse_value`](@ref).
+- `validate = nothing`: predicate `value -> Bool` checked after conversion.
+- `value_name = nothing`: placeholder string shown in help output.
+- `hidden::Bool = false`: omit from help and shell completion.
+- `hint = nothing`: shell completion hint (`:file`, `:directory`, or `:none`).
+- `delimiter = nothing`: single `Char` used to split each supplied value on vector options.
+- `allow_negative::Bool = false`: accept negative numbers without `--`.
+"""
 function OptionSpec(
         field::Symbol,
-        type::Type,
-        description::String,
-        default::D,
-        short::Union{Nothing, Char},
-        long::String = _option_name(field);
+        type::Type;
+        description::AbstractString = "",
+        default = unset,
+        required::Bool = false,
+        short = nothing,
+        long = nothing,
         aliases = (),
         parser::P = nothing,
         validate::V = nothing,
-        value_name::Union{Nothing, String} = nothing,
+        value_name = nothing,
         hidden::Bool = false,
         hint = nothing,
         delimiter = nothing,
         allow_negative::Bool = false,
-    ) where {D <: Union{Nothing, Function}, P, V}
-    return OptionSpec{D, P, V}(
+    ) where {P, V}
+    resolved_default = _resolve_spec_default(type, default, required)
+    checked_short = _check_short(short)
+    checked_long = _check_long(long, field)
+    return OptionSpec{typeof(resolved_default), P, V}(
         field,
         type,
-        long,
+        checked_long,
         _normalize_aliases(aliases),
-        short,
-        description,
-        default,
+        checked_short,
+        String(description),
+        resolved_default,
         parser,
         validate,
-        value_name,
+        _check_value_name(value_name),
         hidden,
         _check_completion_hint(hint),
         _check_delimiter(delimiter, type),
@@ -158,18 +263,37 @@ _is_required(::FlagSpec) = false
 
 abstract type CLISchema end
 
+"""
+    Arguably.CommandSchema(type::Type, specs; description="")
+    Arguably.CommandSchema(specs; description="")
+
+Construct a validated command schema from a tuple or vector of
+[`Arguably.PositionalSpec`](@ref) and [`Arguably.OptionSpec`](@ref) values.
+When `type` is omitted, it defaults to `Nothing`.
+
+Bind a schema in a `const` and return it from [`Arguably.schema`](@ref) so
+repeated lookups do not rebuild or revalidate it on every call.
+"""
 struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
     type::Type{T}
     specs::S
+    description::String
 
-    function CommandSchema(type::Type{T}, specs::S) where {T, S <: Tuple{Vararg{ArgumentSpec}}}
+    function CommandSchema(
+            type::Type{T},
+            specs::Tuple{Vararg{ArgumentSpec}},
+            description::String,
+        ) where {T}
         resolved = map(specs) do spec
             return spec isa OptionSpec && spec.type === Bool ? FlagSpec(spec) : spec
         end
+        fields = Set{Symbol}()
         repeated = false
         optional = false
         option_names = Set(["--help", "-h"])
         for spec in resolved
+            spec.field in fields && throw(ArgumentError("duplicate field: $(spec.field)"))
+            push!(fields, spec.field)
             if spec isa PositionalSpec
                 repeated && throw(ArgumentError("only the last positional argument may be a vector"))
                 if _is_required(spec)
@@ -187,8 +311,26 @@ struct CommandSchema{T, S <: Tuple{Vararg{ArgumentSpec}}} <: CLISchema
                 end
             end
         end
-        return new{T, typeof(resolved)}(type, resolved)
+        return new{T, typeof(resolved)}(type, resolved, description)
     end
+end
+
+function CommandSchema(
+        type::Type{T},
+        specs::Union{Tuple, AbstractVector};
+        description::AbstractString = "",
+    ) where {T}
+    spec_tuple = Tuple(specs)
+    all(spec -> spec isa ArgumentSpec, spec_tuple) ||
+        throw(ArgumentError("CommandSchema specs must be PositionalSpec or OptionSpec values"))
+    return CommandSchema(type, spec_tuple, String(description))
+end
+
+function CommandSchema(
+        specs::Union{Tuple, AbstractVector};
+        description::AbstractString = "",
+    )
+    return CommandSchema(Nothing, specs; description)
 end
 
 struct GroupSchema{T, C <: Tuple{Vararg{Pair{String, <:Type}}}} <: CLISchema
@@ -196,12 +338,26 @@ struct GroupSchema{T, C <: Tuple{Vararg{Pair{String, <:Type}}}} <: CLISchema
     commands::C
 end
 
-_schema(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
+"""
+    Arguably.schema(::Type{T})
+
+Return the [`Arguably.CommandSchema`](@ref) (or subcommand group schema)
+associated with `T`.
+
+To attach a programmatic schema to a type you own, bind the
+[`Arguably.CommandSchema`](@ref) in a `const` and define a method returning it:
+
+```julia
+const _LOGGING_SCHEMA = Arguably.CommandSchema(Logging, (...))
+Arguably.schema(::Type{Logging}) = _LOGGING_SCHEMA
+```
+"""
+schema(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
 
 function command_spec(::Type{T}) where {T}
-    schema = _schema(T)
-    schema isa CommandSchema || throw(ArgumentError("$T was not declared with @command"))
-    return schema.specs
+    s = schema(T)
+    s isa CommandSchema || throw(ArgumentError("$T was not declared with @command"))
+    return s.specs
 end
 
 subcommands(::Type{T}) where {T} = nothing

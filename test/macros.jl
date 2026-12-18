@@ -44,7 +44,7 @@ using .ImportedCommands
 @subcommands CatalogTool Inspect ExportCatalog
 
 @testset "Public API" begin
-    for sym in (:CLIError, :ColorTheme, :HelpRequested, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value)
+    for sym in (:CLIError, :ColorTheme, :CommandSchema, :HelpRequested, :OptionSpec, :PositionalSpec, :Unset, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value, :schema, :unset)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
@@ -240,8 +240,8 @@ end
     @test (spaced_custom.target, spaced_custom.port, spaced_custom.verbose) == ("dst", 22, false)
     @test (paren_custom.target, paren_custom.port, paren_custom.verbose) == ("dst", 22, false)
 
-    spaced_specs = Arguably._schema(SpacedAttributes).specs
-    paren_specs = Arguably._schema(ParenthesizedAttributes).specs
+    spaced_specs = Arguably.schema(SpacedAttributes).specs
+    paren_specs = Arguably.schema(ParenthesizedAttributes).specs
     @test length(spaced_specs) == length(paren_specs) == 3
     @test spaced_specs[1].hint === paren_specs[1].hint === :file
     @test spaced_specs[2].short === paren_specs[2].short === 'p'
@@ -319,7 +319,7 @@ end
 end
 
 @testset "Schema types" begin
-    schema = Arguably._schema(Inspect)
+    schema = Arguably.schema(Inspect)
     @test schema isa Arguably.CommandSchema
     @test schema.type === Inspect
     @test schema.specs[1] isa Arguably.PositionalSpec
@@ -331,14 +331,14 @@ end
     @test schema.specs[4] isa Arguably.FlagSpec
     @test schema.specs[4].negated == "--no-verbose"
 
-    group_schema = Arguably._schema(CatalogTool)
+    group_schema = Arguably.schema(CatalogTool)
     @test group_schema isa Arguably.GroupSchema
     @test group_schema.type === CatalogTool
     @test_throws ArgumentError Arguably.command_spec(CatalogTool)
 
-    pos_default = Arguably.PositionalSpec(:x, Int, "desc")
+    pos_default = Arguably.PositionalSpec(:x, Int; description = "desc")
     @test isnothing(pos_default.parser) && isnothing(pos_default.validate)
-    opt_default = Arguably.OptionSpec(:x, Int, "desc", nothing, 'x')
+    opt_default = Arguably.OptionSpec(:x, Int; description = "desc", short = 'x')
     @test isnothing(opt_default.parser) && isnothing(opt_default.validate) && isnothing(opt_default.delimiter)
 end
 
@@ -409,7 +409,7 @@ const Switch = Bool
 end
 
 @testset "Boolean switch inference" begin
-    specs = Arguably._schema(InferredSwitches).specs
+    specs = Arguably.schema(InferredSwitches).specs
     @test specs[1] isa Arguably.PositionalSpec
     @test specs[2] isa Arguably.FlagSpec
     @test specs[3] isa Arguably.FlagSpec
@@ -468,7 +468,7 @@ end
 end
 
 @testset "Short and long name inference and overrides" begin
-    specs = Arguably._schema(InferredAndRenamed).specs
+    specs = Arguably.schema(InferredAndRenamed).specs
     @test specs[1].field === :identity_file
     @test specs[1].long == "--identity"
     @test specs[1].short === 'i'
@@ -574,7 +574,7 @@ const MODULE_OPTION_ALIASES = ("out", "dest")
 end
 
 @testset "Long alias declarations" begin
-    specs = Arguably._schema(LongAliasAttributes).specs
+    specs = Arguably.schema(LongAliasAttributes).specs
     @test specs[1].field === :output_file
     @test specs[1].long == "--output-file"
     @test specs[1].aliases == ("--key",)

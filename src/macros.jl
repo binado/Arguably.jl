@@ -215,8 +215,6 @@ function _field_attributes(kind, settings)
         if name === :short
             kind === :positional && throw(ArgumentError("positional arguments cannot have a short alias"))
             if has_value
-                value isa Char && isascii(value) && isletter(value) ||
-                    throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(value))"))
                 short = value
             else
                 infer_short = true
@@ -224,8 +222,6 @@ function _field_attributes(kind, settings)
         elseif name === :long
             kind === :positional && throw(ArgumentError("positional arguments cannot have a long name"))
             has_value || throw(ArgumentError("long option name requires a value such as long=\"name\""))
-            value isa String ||
-                throw(ArgumentError("long option name must be a string such as long=\"name\", got $(repr(value))"))
             long = value
         elseif name === :aliases
             kind === :positional && throw(ArgumentError("positional arguments cannot have aliases"))
@@ -242,8 +238,6 @@ function _field_attributes(kind, settings)
             validate = value
         elseif name === :value_name
             has_value || throw(ArgumentError("value_name requires a string such as value_name=\"FILE\""))
-            value isa String && !isempty(strip(value)) && !occursin(r"[\r\n]", value) ||
-                throw(ArgumentError("value_name must be a non-empty single-line string, got $(repr(value))"))
             value_name = value
         elseif name === :hidden
             kind === :positional && throw(ArgumentError("positional arguments cannot be hidden"))
@@ -345,7 +339,6 @@ function _struct_command(definition)
     name isa Symbol || throw(ArgumentError("@command requires a non-parametric struct"))
     fields = Expr(:block)
     specs = Expr(:tuple)
-    names = Set{Symbol}()
     description = ""
     field_idx = 0
     for item in body.args
@@ -379,38 +372,22 @@ function _struct_command(definition)
         delimiter = attrs.delimiter
         allow_negative = attrs.allow_negative
         has_default = declaration isa Expr && declaration.head === :(=)
-        attrs.required && has_default &&
-            throw(ArgumentError("required cannot be combined with a default value"))
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
             field.args[1] isa Symbol || throw(ArgumentError("command fields need an explicit type"))
         field_name, _ = field.args
-        field_name in names && throw(ArgumentError("duplicate field: $field_name"))
-        push!(names, field_name)
         if attrs.infer_short
-            ch = first(string(field_name))
-            isascii(ch) && isletter(ch) ||
-                throw(ArgumentError("short alias must be an ASCII letter such as short='o', got $(repr(ch))"))
-            short = ch
-        end
-        long_name = nothing
-        if kind !== :positional
-            spelling = isnothing(attrs.long) ? _kebab_field(field_name) : attrs.long
-            occursin(_NAME_PATTERN, spelling) ||
-                throw(ArgumentError("invalid option name: $(repr(spelling))"))
-            long_name = "--" * spelling
+            short = first(string(field_name))
         end
 
         field_idx += 1
         push!(fields.args, field)
         type_expr = :(fieldtype($name, $field_idx))
-        default = has_default ?
-            :(() -> $(declaration.args[2])) :
-            :($(GlobalRef(@__MODULE__, :_resolve_default))($type_expr, $(attrs.required)))
+        default_expr = has_default ? :(() -> $(declaration.args[2])) : GlobalRef(@__MODULE__, :unset)
         spec_expr = if kind === :positional
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr, $description, $default; parser = $parser, validate = $validate, value_name = $value_name, hint = $hint, allow_negative = $allow_negative))
+            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr; description = $description, default = $default_expr, required = $(attrs.required), parser = $parser, validate = $validate, value_name = $value_name, hint = $hint, allow_negative = $(attrs.allow_negative)))
         else
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr, $description, $default, $short, $long_name; aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter, allow_negative = $allow_negative))
+            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr; description = $description, default = $default_expr, required = $(attrs.required), short = $short, long = $(attrs.long), aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter, allow_negative = $(attrs.allow_negative)))
         end
         push!(specs.args, spec_expr)
         description = ""
@@ -418,7 +395,7 @@ function _struct_command(definition)
     isempty(description) || throw(ArgumentError("unused field description"))
     new_struct = Expr(:struct, definition.args[1], name, fields)
     command_schema_ctor = GlobalRef(@__MODULE__, :CommandSchema)
-    schema_fn = GlobalRef(@__MODULE__, :_schema)
+    schema_fn = GlobalRef(@__MODULE__, :schema)
     is_command_fn = GlobalRef(@__MODULE__, :_is_command)
     schema_sym = gensym(:command_schema)
     return esc(
@@ -461,7 +438,7 @@ macro subcommands(name, commands...)
     check_fn = GlobalRef(@__MODULE__, :_check_group_name)
     build_fn = GlobalRef(@__MODULE__, :_build_subcommands)
     group_schema_ctor = GlobalRef(@__MODULE__, :GroupSchema)
-    schema_fn = GlobalRef(@__MODULE__, :_schema)
+    schema_fn = GlobalRef(@__MODULE__, :schema)
     subcommands_fn = GlobalRef(@__MODULE__, :subcommands)
     specs = gensym(:subcommands)
     schema_sym = gensym(:group_schema)
