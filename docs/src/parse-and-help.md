@@ -345,6 +345,84 @@ end
 
 print(Arguably.help(Upload))
 ```
+
+## Programmatic schemas
+
+When a package builds CLI definitions from metadata rather than `@command`
+syntax, construct [`Arguably.CommandSchema`](@ref) directly from
+[`Arguably.PositionalSpec`](@ref), [`Arguably.OptionSpec`](@ref), and
+[`Arguably.FlattenSpec`](@ref). Bind the schema in a `const` and extend
+[`Arguably.schema`](@ref) when associating it with a type you own, or pass the
+`CommandSchema` directly to `parse`, `help`, and `completion`:
+
+```@example schemas
+using Arguably
+
+struct LoggingConfig
+    level::String
+    verbose::Bool
+end
+
+const LOGGING_SCHEMA = Arguably.CommandSchema(
+    LoggingConfig,
+    (
+        Arguably.OptionSpec(:level, String; default = () -> "info"),
+        Arguably.OptionSpec(:verbose, Bool; short = 'v'),
+    );
+    description = "Configure logging.",
+)
+
+Arguably.schema(::Type{LoggingConfig}) = LOGGING_SCHEMA
+
+Arguably.parse(LoggingConfig, ["-v"])
+```
+
+## Partial parsing
+
+Pass `partial = true` to [`Arguably.parse`](@ref) to return a
+[`Arguably.Partial`](@ref) without evaluating defaults, checking omitted
+required fields, or constructing the target type. Omitted fields hold
+[`Arguably.unset`](@ref), while supplied arguments—including `--no-...` flags
+and explicit `nothing` values—hold their converted values:
+
+```@example schemas
+p = Arguably.parse(LoggingConfig, ["--no-verbose"]; partial = true)
+println((p.level === Arguably.unset, p.verbose))
+println(collect(pairs(p)))
+```
+
+`propertynames(p)` lists all declared fields, whereas `pairs(p)` yields only the
+fields supplied on this command line so a caller can overlay them onto
+lower-priority configuration values. Pass `partial = true` to
+[`Arguably.help`](@ref) as well to fold options without defaults into
+`[OPTIONS]` in the usage line.
+
+## Compose reusable options
+
+Use [`@flatten`](@ref) (or [`Arguably.FlattenSpec`](@ref) programmatically) to
+expose a child option schema at the same CLI level as a parent command. Add
+`partial` when the child should remain an [`Arguably.Partial`](@ref) even during
+a full parse of the parent, and `build = fn` to transform the parsed child value:
+
+```@example schemas
+const NET_VIEW = Arguably.CommandSchema(
+    (
+        Arguably.OptionSpec(:port, Int),
+        Arguably.OptionSpec(:tls, Bool),
+    );
+    description = "Network overrides.",
+)
+
+@command struct Serve
+    @positional input::String
+    @flatten logging::LoggingConfig
+    @flatten net::Arguably.Partial schema = NET_VIEW partial
+end
+
+cmd = Arguably.parse(Serve, ["config.toml", "-v", "--port", "9000"])
+println((cmd.input, cmd.logging, cmd.net.port, cmd.net.tls === Arguably.unset))
+```
+
 ## Terminal styling
 
 Use `Arguably.main(run, Sync; color=:auto)` to style help on stdout and usage
