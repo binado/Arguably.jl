@@ -23,7 +23,10 @@ end
 
 Base.getproperty(p::Partial, name::Symbol) = getproperty(getfield(p, :values), name)
 Base.propertynames(p::Partial, private::Bool = false) = keys(getfield(p, :values))
-Base.pairs(p::Partial) = (k => v for (k, v) in pairs(getfield(p, :values)) if v !== unset)
+_is_assigned_partial_value(v) = v !== unset
+_is_assigned_partial_value(v::Partial) = any(_is_assigned_partial_value, getfield(v, :values))
+
+Base.pairs(p::Partial) = (k => v for (k, v) in pairs(getfield(p, :values)) if _is_assigned_partial_value(v))
 Base.:(==)(a::Partial{T}, b::Partial{T}) where {T} = getfield(a, :values) == getfield(b, :values)
 Base.hash(p::Partial{T}, h::UInt) where {T} = hash(getfield(p, :values), hash(T, h))
 
@@ -43,13 +46,27 @@ end
 _spec_type(::FlagSpec) = Bool
 _spec_type(spec::ArgumentSpec) = spec.type
 
-function _partial_result(schema::CommandSchema{T}, values::Vector{Any}) where {T}
+_partial_slot_type(::FlagSpec) = Union{Unset, Bool}
+_partial_slot_type(spec::ArgumentSpec) = Union{Unset, spec.type}
+_partial_slot_type(spec::FlattenSpec) = _partial_type(spec.schema)
+
+function _partial_type(schema::CommandSchema{T}) where {T}
     specs = schema.specs
     names = map(spec -> spec.field, specs)
-    types = Tuple{map(spec -> Union{Unset, _spec_type(spec)}, specs)...}
-    NT = NamedTuple{names, types}
+    types = Tuple{map(_partial_slot_type, specs)...}
+    return Partial{T, NamedTuple{names, types}}
+end
+
+function _partial_result(schema::CommandSchema{T}, values::Vector{Any}) where {T}
+    specs = schema.specs
+    NT = fieldtype(_partial_type(schema), :values)
     assigned = ntuple(length(specs)) do idx
-        isassigned(values, idx) ? convert(_spec_type(specs[idx]), values[idx]) : unset
+        spec = specs[idx]
+        if spec isa FlattenSpec
+            _partial_result(spec.schema, values[idx]::Vector{Any})
+        else
+            isassigned(values, idx) ? convert(_spec_type(spec), values[idx]) : unset
+        end
     end
     return Partial{T, NT}(NT(assigned))
 end
@@ -211,20 +228,37 @@ function _option_value(args, i, spec, name, shorts, options)
     throw(CLIError("missing value for $name"))
 end
 
+function _allocate_values(schema::CommandSchema)
+    values = Vector{Any}(undef, length(schema.specs))
+    for (idx, spec) in pairs(schema.specs)
+        spec isa FlattenSpec && (values[idx] = _allocate_values(spec.schema))
+    end
+    return values
+end
+
+function _register_options!(options, shorts, values::Vector{Any}, schema::CommandSchema)
+    for (idx, spec) in pairs(schema.specs)
+        spec isa PositionalSpec && continue
+        if spec isa FlattenSpec
+            _register_options!(options, shorts, values[idx]::Vector{Any}, spec.schema)
+        else
+            options[spec.long] = (spec, values, idx, true)
+            for alias in spec.aliases
+                options[alias] = (spec, values, idx, true)
+            end
+            isnothing(spec.short) || (shorts[spec.short] = (spec.long, spec isa OptionSpec))
+            spec isa FlagSpec && (options[spec.negated] = (spec, values, idx, false))
+        end
+    end
+    return nothing
+end
+
 function _walk_tokens!(values, schema::CommandSchema, argv, program, partial::Bool)
     specs = schema.specs
     positional = findall(spec -> spec isa PositionalSpec, specs)
-    options = Dict{String, Tuple{Int, Bool}}()
+    options = Dict{String, Tuple{Union{OptionSpec, FlagSpec}, Vector{Any}, Int, Bool}}()
     shorts = Dict('h' => ("--help", false))
-    for (idx, spec) in pairs(specs)
-        spec isa PositionalSpec && continue
-        options[spec.long] = (idx, true)
-        for alias in spec.aliases
-            options[alias] = (idx, true)
-        end
-        isnothing(spec.short) || (shorts[spec.short] = (spec.long, spec isa OptionSpec))
-        spec isa FlagSpec && (options[spec.negated] = (idx, false))
-    end
+    _register_options!(options, shorts, values, schema)
     args = collect(argv)
     next_positional = 1
     stop_options = false
@@ -242,16 +276,16 @@ function _walk_tokens!(values, schema::CommandSchema, argv, program, partial::Bo
         elseif kind === :long
             pieces = split(arg, '='; limit = 2)
             name = first(pieces)
-            idx, flag_value = get(options, name, (0, false))
-            idx != 0 || throw(CLIError("unknown option $name"))
-            spec = specs[idx]
+            entry = get(options, name, nothing)
+            isnothing(entry) && throw(CLIError("unknown option $name"))
+            spec, target_values, idx, flag_value = entry
             if spec isa FlagSpec
                 length(pieces) == 2 && throw(CLIError("flag $name does not take a value"))
-                isassigned(values, idx) && _throw_repeated(spec, values[idx], flag_value, name)
-                values[idx] = flag_value
+                isassigned(target_values, idx) && _throw_repeated(spec, target_values[idx], flag_value, name)
+                target_values[idx] = flag_value
             else
                 repeated = _is_repeated(spec)
-                !repeated && isassigned(values, idx) && _throw_repeated(spec, name)
+                !repeated && isassigned(target_values, idx) && _throw_repeated(spec, name)
                 value = if length(pieces) == 2
                     last(pieces)
                 else
@@ -259,9 +293,9 @@ function _walk_tokens!(values, schema::CommandSchema, argv, program, partial::Bo
                     _option_value(args, i, spec, name, shorts, options)
                 end
                 if repeated
-                    _push_argument!(values, idx, spec, value, name)
+                    _push_argument!(target_values, idx, spec, value, name)
                 else
-                    values[idx] = _convert_field_value(spec, spec.type, value, name)
+                    target_values[idx] = _convert_field_value(spec, spec.type, value, name)
                 end
             end
         elseif kind === :unknown_short
@@ -284,20 +318,34 @@ function _walk_tokens!(values, schema::CommandSchema, argv, program, partial::Bo
     return nothing
 end
 
+function _finalize_full(schema::CommandSchema, values::Vector{Any})
+    schema.type === Nothing &&
+        throw(ArgumentError("cannot construct a command for a CommandSchema with type Nothing; pass partial=true"))
+    for (idx, spec) in pairs(schema.specs)
+        if spec isa FlattenSpec
+            child = if spec.partial
+                _partial_result(spec.schema, values[idx]::Vector{Any})
+            else
+                _finalize_full(spec.schema, values[idx]::Vector{Any})
+            end
+            values[idx] = isnothing(spec.build) ? child : spec.build(child)
+        else
+            isassigned(values, idx) && continue
+            if _is_required(spec)
+                throw(CLIError("missing required argument $(_label(spec))"))
+            end
+            values[idx] = spec.default()
+        end
+    end
+    return schema.type(values...)
+end
+
 function _parse_schema(schema::CommandSchema, argv, program, partial::Bool = false)
     !partial && schema.type === Nothing &&
         throw(ArgumentError("cannot construct a command for a CommandSchema with type Nothing; pass partial=true"))
-    specs = schema.specs
-    values = Vector{Any}(undef, length(specs))
+    values = _allocate_values(schema)
     help_target = _walk_tokens!(values, schema, argv, program, partial)
     help_target isa _HelpTarget && return help_target
     partial && return _partial_result(schema, values)
-    for (idx, spec) in pairs(specs)
-        isassigned(values, idx) && continue
-        if _is_required(spec)
-            throw(CLIError("missing required argument $(_label(spec))"))
-        end
-        values[idx] = spec.default()
-    end
-    return schema.type(values...)
+    return _finalize_full(schema, values)
 end
