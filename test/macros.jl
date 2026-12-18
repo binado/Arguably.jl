@@ -44,11 +44,11 @@ using .ImportedCommands
 @subcommands CatalogTool Inspect ExportCatalog
 
 @testset "Public API" begin
-    for sym in (:CLIError, :ColorTheme, :CommandSchema, :HelpRequested, :OptionSpec, :Partial, :PositionalSpec, :Unset, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value, :schema, :unset)
+    for sym in (:CLIError, :ColorTheme, :CommandSchema, :FlattenSpec, :HelpRequested, :OptionSpec, :Partial, :PositionalSpec, :Unset, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value, :schema, :unset)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
-    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option"))
+    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option", "@flatten"))
         @test Base.isexported(Arguably, sym)
     end
     @test !isdefined(Arguably, Symbol("@flag"))
@@ -58,7 +58,7 @@ end
 @testset "Field markers" begin
     parsed = Arguably.parse(QualifiedMarkers, ["here", "--retries=2", "--dry-run"])
     @test parsed.path == "here" && parsed.retries == 2 && parsed.dry_run
-    for marker in ("@positional", "@option")
+    for marker in ("@positional", "@option", "@flatten")
         err = try
             Core.eval(Module(), Meta.parse("using Arguably; $marker x::Bool"))
         catch err
@@ -588,6 +588,137 @@ end
     @test specs[3].negated == "--no-dry-run"
     @test specs[3].aliases == ("--simulate", "--check")
     @test specs[3].short === 'd'
+end
+
+@command struct FlattenLogging
+    @option level::String = "info" aliases = ("log-level",)
+    @option verbose::Bool short
+end
+
+@command struct FlattenNested
+    @flatten logging::FlattenLogging
+    @option format::String = "text" short = 'f'
+end
+
+const _CUSTOM_FLATTEN_VIEW = Arguably.CommandSchema(
+    (
+        Arguably.OptionSpec(:port, Int; default = 8080, short = 'p'),
+        Arguably.OptionSpec(:tls, Bool),
+    )
+)
+
+@command struct FlattenParent
+    @positional input::String
+    @flatten logging::FlattenLogging
+    Arguably.@flatten(net::Any, schema = _CUSTOM_FLATTEN_VIEW, partial, build = identity)
+    @option dry_run::Bool
+end
+
+@testset "Flatten declarations and collisions" begin
+    parent_specs = Arguably.schema(FlattenParent).specs
+    @test parent_specs[1] isa Arguably.PositionalSpec
+    @test parent_specs[2] isa Arguably.FlattenSpec
+    @test parent_specs[2].field === :logging
+    @test parent_specs[2].schema === Arguably.schema(FlattenLogging)
+    @test parent_specs[2].partial === false
+    @test parent_specs[2].build === nothing
+
+    @test parent_specs[3] isa Arguably.FlattenSpec
+    @test parent_specs[3].field === :net
+    @test parent_specs[3].schema === _CUSTOM_FLATTEN_VIEW
+    @test parent_specs[3].partial === true
+    @test parent_specs[3].build === identity
+
+    # Programmatic FlattenSpec construction
+    direct = Arguably.FlattenSpec(:log, FlattenLogging)
+    @test direct.field === :log
+    @test direct.schema === Arguably.schema(FlattenLogging)
+    @test !direct.partial
+    @test direct.build === nothing
+
+    from_schema = Arguably.FlattenSpec(:net, _CUSTOM_FLATTEN_VIEW; partial = true, build = identity)
+    @test from_schema.schema === _CUSTOM_FLATTEN_VIEW
+    @test from_schema.partial
+    @test from_schema.build === identity
+
+    # Option-only child and GroupSchema rejections
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, Inspect)
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, CatalogTool)
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, NotACommand)
+    pos_schema = Arguably.CommandSchema((Arguably.PositionalSpec(:x, Int),))
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, pos_schema)
+
+    # Programmatic CommandSchema collision checks
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:level, String),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:other, String; short = 'v'),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:other, String; aliases = ("log-level",)),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:no_verbose, String; default = nothing),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:nested, FlattenNested),
+            Arguably.OptionSpec(:other, String; long = "level"),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.FlattenSpec(:log, _CUSTOM_FLATTEN_VIEW),
+        )
+    )
+
+    # Macro declaration errors
+    function flatten_error(fields)
+        m = Module()
+        Core.eval(m, :(using Arguably))
+        Core.eval(m, :(const _FLATTEN_LOG = $FlattenLogging))
+        Core.eval(m, :(const _FLATTEN_NESTED = $FlattenNested))
+        Core.eval(m, :(const _FLATTEN_POS = $Inspect))
+        Core.eval(m, :(const _FLATTEN_GROUP = $CatalogTool))
+        Core.eval(m, :(const _FLATTEN_NOT_CMD = $NotACommand))
+        code = "using Arguably; @command struct BadFlatten\n$fields\nend"
+        return try
+            Core.eval(m, Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+
+    @test flatten_error("@flatten log::FlattenLogging = 1") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging short='l'") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging partial=true") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging schema") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging build") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging partial partial") isa ArgumentError
+    @test flatten_error("@flatten bad::Any schema=_FLATTEN_POS") isa ArgumentError
+    @test flatten_error("@flatten bad::Any schema=_FLATTEN_GROUP") isa ArgumentError
+    @test flatten_error("@flatten bad::Any schema=_FLATTEN_NOT_CMD") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option level::String") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option v::String short") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option other::String aliases=(\"log-level\",)") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option no_verbose::String = \"x\"") isa ArgumentError
+    @test flatten_error("@flatten nested::Any schema=_FLATTEN_NESTED\n@option format::String") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@flatten log::Any schema=_FLATTEN_NESTED") isa ErrorException
 end
 
 end

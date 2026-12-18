@@ -10,6 +10,7 @@ CurrentModule = Arguably
 @command
 @positional
 @option
+@flatten
 @subcommands
 ```
 
@@ -19,6 +20,7 @@ CurrentModule = Arguably
 Arguably.CommandSchema
 Arguably.OptionSpec
 Arguably.PositionalSpec
+Arguably.FlattenSpec
 Arguably.Partial
 Arguably.Unset
 Arguably.unset

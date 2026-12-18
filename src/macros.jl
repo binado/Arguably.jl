@@ -46,7 +46,7 @@ function _check_group_name(mod::Module, name::Symbol)
     throw(ArgumentError("$name is already defined; @subcommands needs a new name for the group"))
 end
 
-const _FIELD_MARKERS = (positional = Symbol("@positional"), option = Symbol("@option"))
+const _FIELD_MARKERS = (positional = Symbol("@positional"), option = Symbol("@option"), flatten = Symbol("@flatten"))
 
 # `@command` reads the field markers from the unexpanded struct body, so these
 # macros only run when a marker is used on its own. They exist so that the markers
@@ -173,6 +173,27 @@ their text verbatim. Boolean switches cannot use `allow_negative`.
 macro option(args...)
     return _misplaced_marker("@option")
 end
+
+"""
+    @flatten field::Type
+    @flatten field::Type schema=expr
+    @flatten field::Type partial
+    @flatten field::Type schema=expr partial build=fn
+
+Embed an option-only child command or [`Arguably.CommandSchema`](@ref) inside an
+[`@command`](@ref) struct so its options are accepted at the parent's CLI level.
+
+By default `schema` is resolved via `Arguably.schema(fieldtype(Parent, idx))`. Pass
+`schema=expr` to supply an explicit [`Arguably.CommandSchema`](@ref) (or another type
+with an [`Arguably.schema`](@ref) method).
+
+Add bare `partial` to always parse the child into an [`Arguably.Partial`](@ref) even
+during a full parse of the parent, and `build=fn` to transform the parsed child value
+(or `Partial`) before constructing the parent command.
+"""
+macro flatten(args...)
+    return _misplaced_marker("@flatten")
+end
 # Accept `@option` as well as the qualified `Arguably.@option`.
 _marker_name(marker::Symbol) = marker
 _marker_name(marker::GlobalRef) = marker.name
@@ -261,13 +282,39 @@ function _field_attributes(kind, settings)
     return (; short, infer_short, long, aliases, required, parser, validate, value_name, hidden, hint, delimiter, allow_negative)
 end
 
+function _flatten_attributes(settings)
+    schema_expr = nothing
+    partial = false
+    build = nothing
+    seen = Set{Symbol}()
+    for setting in settings
+        name, has_value, value = _parse_field_setting(setting)
+        name in seen && throw(ArgumentError("$name given twice"))
+        if name === :schema
+            has_value || throw(ArgumentError("schema requires a value such as schema=my_schema"))
+            schema_expr = value
+        elseif name === :partial
+            has_value && throw(ArgumentError("partial does not take a value; write partial without ="))
+            partial = true
+        elseif name === :build
+            has_value || throw(ArgumentError("build requires a value such as build=fn"))
+            build = value
+        else
+            throw(ArgumentError("unknown @flatten setting: $setting"))
+        end
+        push!(seen, name)
+    end
+    return (; schema_expr, partial, build)
+end
+
 """
     @command struct Name ... end
     @command function name(arg::Type; option::Type = default) ... end
 
 Declare a command whose fields are marked with one of the following:
 - [`@positional`](@ref): positional argument (in declaration order; required unless a default is given, the type is `Union{Nothing, T}`, or the type is `AbstractVector{T}`);
-- [`@option`](@ref): named option (required unless a default is supplied, the type is `Union{Nothing, T}`, or the type is `AbstractVector{T}`; exact `Bool` fields become Boolean switches defaulting to `false`).
+- [`@option`](@ref): named option (required unless a default is supplied, the type is `Union{Nothing, T}`, or the type is `AbstractVector{T}`; exact `Bool` fields become Boolean switches defaulting to `false`);
+- [`@flatten`](@ref): embedded option-only child schema whose options are exposed at the same CLI level.
 
 A string immediately above a declaration becomes its CLI help text. Options
 accept trailing `short` or `short='x'` settings for a one-letter alias,
@@ -357,37 +404,35 @@ function _struct_command(definition)
         end
 
         item isa Expr && item.head === :macrocall && length(item.args) >= 3 ||
-            throw(ArgumentError("use @positional or @option for each field"))
+            throw(ArgumentError("use @positional, @option, or @flatten for each field"))
         marker, _, declaration, settings... = item.args
         kind = findfirst(==(_marker_name(marker)), _FIELD_MARKERS)
         isnothing(kind) && throw(ArgumentError("unknown field marker: $marker"))
-        attrs = _field_attributes(kind, settings)
-        short = attrs.short
-        aliases = attrs.aliases
-        parser = attrs.parser
-        validate = attrs.validate
-        value_name = attrs.value_name
-        hidden = attrs.hidden
-        hint = attrs.hint
-        delimiter = attrs.delimiter
-        allow_negative = attrs.allow_negative
         has_default = declaration isa Expr && declaration.head === :(=)
         field = has_default ? declaration.args[1] : declaration
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
             field.args[1] isa Symbol || throw(ArgumentError("command fields need an explicit type"))
         field_name, _ = field.args
-        if attrs.infer_short
-            short = first(string(field_name))
-        end
 
         field_idx += 1
         push!(fields.args, field)
         type_expr = :(fieldtype($name, $field_idx))
-        default_expr = has_default ? :(() -> $(declaration.args[2])) : GlobalRef(@__MODULE__, :unset)
-        spec_expr = if kind === :positional
-            :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr; description = $description, default = $default_expr, required = $(attrs.required), parser = $parser, validate = $validate, value_name = $value_name, hint = $hint, allow_negative = $(attrs.allow_negative)))
+        spec_expr = if kind === :flatten
+            has_default && throw(ArgumentError("@flatten fields cannot have a default value"))
+            attrs = _flatten_attributes(settings)
+            schema_expr = isnothing(attrs.schema_expr) ?
+                :($(GlobalRef(@__MODULE__, :schema))($type_expr)) :
+                attrs.schema_expr
+            :($(GlobalRef(@__MODULE__, :FlattenSpec))($(QuoteNode(field_name)), $schema_expr; partial = $(attrs.partial), build = $(attrs.build)))
         else
-            :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr; description = $description, default = $default_expr, required = $(attrs.required), short = $short, long = $(attrs.long), aliases = $aliases, parser = $parser, validate = $validate, value_name = $value_name, hidden = $hidden, hint = $hint, delimiter = $delimiter, allow_negative = $(attrs.allow_negative)))
+            attrs = _field_attributes(kind, settings)
+            short = attrs.infer_short ? first(string(field_name)) : attrs.short
+            default_expr = has_default ? :(() -> $(declaration.args[2])) : GlobalRef(@__MODULE__, :unset)
+            if kind === :positional
+                :($(GlobalRef(@__MODULE__, :PositionalSpec))($(QuoteNode(field_name)), $type_expr; description = $description, default = $default_expr, required = $(attrs.required), parser = $(attrs.parser), validate = $(attrs.validate), value_name = $(attrs.value_name), hint = $(attrs.hint), allow_negative = $(attrs.allow_negative)))
+            else
+                :($(GlobalRef(@__MODULE__, :OptionSpec))($(QuoteNode(field_name)), $type_expr; description = $description, default = $default_expr, required = $(attrs.required), short = $short, long = $(attrs.long), aliases = $(attrs.aliases), parser = $(attrs.parser), validate = $(attrs.validate), value_name = $(attrs.value_name), hidden = $(attrs.hidden), hint = $(attrs.hint), delimiter = $(attrs.delimiter), allow_negative = $(attrs.allow_negative)))
+            end
         end
         push!(specs.args, spec_expr)
         description = ""
