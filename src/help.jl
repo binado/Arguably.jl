@@ -64,10 +64,11 @@ matches `-h`: the same sections, with each description on the item's own line.
 
 Usage alternatives are stacked and aligned under the program name. A group
 lists an options form and a `<COMMAND>` form. Optional positionals use
-`[name]`; required positionals use `<name>`. `[OPTIONS]` appears when the
-command has an optional option other than help. When `partial=true`, options
-without defaults are folded into `[OPTIONS]` instead of being listed as
-required in `Usage:`.
+`[name]`; required positionals use `<name>`, including with `partial=true`.
+`[OPTIONS]` appears when the command has an optional option other than help.
+When `partial=true`, options without defaults are folded into `[OPTIONS]`
+instead of being listed as required in `Usage:`. The keyword has no effect on
+groups.
 
 Choice names from [`Arguably.choices`](@ref) are shown as
 `[possible values: ...]`. Names that are empty or contain whitespace are
@@ -275,12 +276,12 @@ function _write_entries(io, entries, theme, long)
     return long ? _write_long_entries(io, entries, theme) : _write_short_entries(io, entries, theme)
 end
 
-function _write_commands(io, schema)
+function _write_commands(io, group)
     names = String[]
     summaries = String[]
-    for (name, command) in schema.commands
+    for (name, command) in group.commands
         push!(names, name)
-        summary = _summary(command)
+        summary = _summary(schema(command))
         push!(summaries, isempty(summary) ? "" : first(split(summary, '\n')))
     end
     longest = maximum(textwidth, names; init = 0)
