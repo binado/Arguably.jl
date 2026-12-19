@@ -189,11 +189,19 @@ with an [`Arguably.schema`](@ref) method).
 
 Add bare `partial` to always parse the child into an [`Arguably.Partial`](@ref) even
 during a full parse of the parent, and `build=fn` to transform the parsed child value
-(or `Partial`) before constructing the parent command.
+(or `Partial`) before constructing the parent command. The child must be option-only,
+though it may flatten further option-only schemas. With `partial=true` on the parent,
+every child becomes a `Partial` and `build` is not called.
+
+Without `build`, a `partial` child is stored in the field as an
+[`Arguably.Partial`](@ref), so the field type must accept one (`Arguably.Partial` with
+`schema=`, or `Any`). `@command` rejects other field types: pass `build=fn`, type the
+field `Arguably.Partial`, or drop `partial`.
 """
 macro flatten(args...)
     return _misplaced_marker("@flatten")
 end
+
 # Accept `@option` as well as the qualified `Arguably.@option`.
 _marker_name(marker::Symbol) = marker
 _marker_name(marker::GlobalRef) = marker.name
@@ -381,6 +389,18 @@ function _function_command(definition, source)
     end
 end
 
+# Without `build`, a partial flattened child is stored in the field as a `Partial`.
+function _check_partial_field(spec::FlattenSpec, field_type::Type)
+    _partial_type(spec.schema) <: field_type ||
+        throw(
+        ArgumentError(
+            "@flatten field $(spec.field)::$field_type cannot hold the Partial of a `partial` flatten; " *
+                "pass build=fn, type the field Arguably.Partial with schema=, or drop partial"
+        )
+    )
+    return spec
+end
+
 function _struct_command(definition)
     _, name, body = definition.args
     name isa Symbol || throw(ArgumentError("@command requires a non-parametric struct"))
@@ -388,6 +408,7 @@ function _struct_command(definition)
     specs = Expr(:tuple)
     description = ""
     field_idx = 0
+    seen_fields = Set{Symbol}()
     for item in body.args
         if item isa LineNumberNode
             push!(fields.args, item)
@@ -413,17 +434,24 @@ function _struct_command(definition)
         field isa Expr && field.head === :(::) && length(field.args) == 2 &&
             field.args[1] isa Symbol || throw(ArgumentError("command fields need an explicit type"))
         field_name, _ = field.args
+        field_name in seen_fields && throw(ArgumentError("duplicate field: $field_name"))
+        push!(seen_fields, field_name)
 
         field_idx += 1
         push!(fields.args, field)
         type_expr = :(fieldtype($name, $field_idx))
         spec_expr = if kind === :flatten
             has_default && throw(ArgumentError("@flatten fields cannot have a default value"))
+            isempty(description) || throw(ArgumentError("unused field description above @flatten field $field_name"))
             attrs = _flatten_attributes(settings)
             schema_expr = isnothing(attrs.schema_expr) ?
                 :($(GlobalRef(@__MODULE__, :schema))($type_expr)) :
                 attrs.schema_expr
-            :($(GlobalRef(@__MODULE__, :FlattenSpec))($(QuoteNode(field_name)), $schema_expr; partial = $(attrs.partial), build = $(attrs.build)))
+            flatten_expr = :($(GlobalRef(@__MODULE__, :FlattenSpec))($(QuoteNode(field_name)), $schema_expr; partial = $(attrs.partial), build = $(attrs.build)))
+            if attrs.partial && isnothing(attrs.build)
+                flatten_expr = :($(GlobalRef(@__MODULE__, :_check_partial_field))($flatten_expr, $type_expr))
+            end
+            flatten_expr
         else
             attrs = _field_attributes(kind, settings)
             short = attrs.infer_short ? first(string(field_name)) : attrs.short
