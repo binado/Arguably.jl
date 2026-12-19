@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Public `CommandSchema`, `OptionSpec`, `PositionalSpec` and `FlattenSpec` types, and `schema`, for building command definitions programmatically.
+- `parse(...; partial=true)`, returning a `Partial` whose omitted fields are `Unset` (`unset`), without defaults, required checks or construction.
+- `help(...; partial=true)` to fold options without defaults into `[OPTIONS]`.
+- Direct `CommandSchema` support in `parse`, `help` and `completion`.
+- `@flatten field::Type [schema=expr] [partial] [build=fn]` to embed a child option group in a command.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added
