@@ -435,8 +435,7 @@ full parse of the parent, and `build = fn` to transform the parsed child value.
 `@flatten field::Type partial` without `build` is rejected at declaration unless
 the field type can hold a `Partial`, as `Arguably.Partial` itself can. With
 `partial = true` on the parent, every child is a `Partial` and `build` is not
-called. Conversely, `partial` without `build` needs a field typed
-`Arguably.Partial`.
+called.
 
 ```@example schemas
 const NET_VIEW = Arguably.CommandSchema(
