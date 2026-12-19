@@ -1,7 +1,8 @@
 # Generate shell completions
 
 Arguably can generate a static completion script for Bash or Zsh from a
-command or subcommand group. The shell suggests subcommands and options,
+command, subcommand group, or standalone
+[`Arguably.CommandSchema`](@ref). The shell suggests subcommands and options,
 including both forms of Boolean flags and short aliases such as `-v` after a
 lone `-`. Tab completion does not start Julia.
 
@@ -66,3 +67,13 @@ navigation), `:directory` offers only directories, and `:none` suppresses any
 during parsing. Nonempty choices take precedence over field `hint`s, which in
 turn take precedence over `Arguably.completion_hint` methods. When a field has
 no hint or choices, ordinary filename completion is the fallback.
+
+## Flattened options and schemas
+
+For an option brought in with `@flatten`, define the `completion_hint` method on
+the child type, not the parent. A schema without a type has no type to extend, so
+use `hint=` on the spec instead:
+
+```julia
+Arguably.OptionSpec(:config, String; hint = :file)
+```

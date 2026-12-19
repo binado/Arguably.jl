@@ -43,14 +43,17 @@ function (@main)(args)
 end
 ```
 
-See more examples in the [`examples/`](.examples/) directory.
+See more examples in the [`examples/`](examples/) directory.
 For more in-depth tutorials, check out the [docs.](https://binado.github.io/Arguably.jl)
 
 ## Features
 
 - `-h/--help` flag for automatic help text generation
 - Shell completion
-- Registering subcommands with the `@subcommand` macro
+- Registering subcommands with the `@subcommands` macro
+- Reusable option groups with `@flatten`
+- Programmatic schemas built from `CommandSchema` and option specs
+- Partial parsing for layering command-line values over other configuration
 
 ## License
 

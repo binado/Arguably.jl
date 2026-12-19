@@ -9,6 +9,10 @@ type to control path suggestions without changing the parser, or declare `hint=:
 `hint=:directory` or `hint=:none` directly on the field. A field-level `hint`
 overrides this method, and nonempty [`Arguably.choices`](@ref) take precedence
 over both.
+
+For an option brought in with `@flatten`, extend the method on the child type, not
+the parent. For a [`Arguably.CommandSchema`](@ref) without a type, use `hint=` on
+the spec. Scripts can also be generated from a standalone `CommandSchema`.
 """
 completion_hint(::Type, ::Val) = :none
 

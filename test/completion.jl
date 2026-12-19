@@ -293,6 +293,11 @@ end
         out_idx = findfirst("--output", script)
         @test !isnothing(dry_idx) && !isnothing(cache_idx) && !isnothing(cfg_idx) && !isnothing(v_idx) && !isnothing(out_idx)
         @test first(dry_idx) < first(cache_idx) < first(cfg_idx) < first(v_idx) < first(out_idx)
+        # Each option is collected exactly once.
+        @test occursin(
+            "            options+=('--dry-run' '--no-dry-run' '--cache-dir' '--config-file' '-v' '--verbose' '--no-verbose' '--output')\n",
+            script,
+        )
     end
 
     # Programmatic FlattenSpec also preserves child completion_hint.
