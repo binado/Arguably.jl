@@ -12,10 +12,13 @@ Typed result returned by [`Arguably.parse`](@ref) with `partial=true`.
 
 Each declared field of type `F` in the schema has type `Union{Unset, F}`, using
 [`Arguably.unset`](@ref) for omitted arguments so nullable fields (`Union{Nothing, F}`)
-can distinguish omission from an explicit `nothing`.
+can distinguish omission from an explicit `nothing`. A flattened field is always a nested
+`Partial`, never `unset`.
 
 Dot access and `propertynames(p)` expose all declared fields (including unset ones), while
-`pairs(p)` iterates only `field => value` pairs for explicitly supplied assignments.
+`pairs(p)` iterates only `field => value` pairs for explicitly supplied assignments. It
+omits nested partials with nothing supplied and yields non-empty ones whole, so merging
+partials must recurse into nested `Partial` values.
 """
 struct Partial{T, NT <: NamedTuple}
     values::NT
@@ -28,6 +31,7 @@ _is_assigned_partial_value(v::Partial) = any(_is_assigned_partial_value, getfiel
 
 Base.pairs(p::Partial) = (k => v for (k, v) in pairs(getfield(p, :values)) if _is_assigned_partial_value(v))
 Base.:(==)(a::Partial{T}, b::Partial{T}) where {T} = getfield(a, :values) == getfield(b, :values)
+Base.isequal(a::Partial{T}, b::Partial{T}) where {T} = isequal(getfield(a, :values), getfield(b, :values))
 Base.hash(p::Partial{T}, h::UInt) where {T} = hash(getfield(p, :values), hash(T, h))
 
 function Base.show(io::IO, p::Partial{T}) where {T}
@@ -114,6 +118,8 @@ Return a typed command without printing, exiting, or running it.
 Accepts a `@command` struct type, a `@subcommands` group type, or a [`Arguably.CommandSchema`](@ref).
 When `partial=true`, return an [`Arguably.Partial`](@ref) containing only explicitly supplied
 arguments without evaluating defaults, checking required fields, or constructing `T`.
+Supplied values are still converted and validated. `partial=true` is not supported for
+`@subcommands` groups and throws an `ArgumentError`.
 Throw a [`Arguably.CLIError`](@ref) on invalid input or [`Arguably.HelpRequested`](@ref) for `--help`.
 """
 function parse(::Type{T}, argv = ARGS; program = _kebab_case(nameof(T)), partial::Bool = false) where {T}
@@ -318,9 +324,49 @@ function _walk_tokens!(values, schema::CommandSchema, argv, program, partial::Bo
     return nothing
 end
 
+# A schema without a type cannot be constructed. `field` names the flattened field
+# when the schema is embedded in a parent, whose full parse then needs `partial`.
+function _check_constructible(schema::CommandSchema, field::Union{Nothing, Symbol} = nothing)
+    if schema.type === Nothing
+        isnothing(field) &&
+            throw(ArgumentError("cannot construct a command for a CommandSchema with type Nothing; pass partial=true"))
+        throw(ArgumentError("cannot construct flattened field $field: its schema has type Nothing; mark that flatten `partial`"))
+    end
+    for spec in schema.specs
+        spec isa FlattenSpec && !spec.partial && _check_constructible(spec.schema, spec.field)
+    end
+    return nothing
+end
+
+# Check required arguments in spec order, without evaluating defaults or constructors.
+# A partial flattened child has no required check.
+function _check_required(schema::CommandSchema, values::Vector{Any})
+    for (idx, spec) in pairs(schema.specs)
+        if spec isa FlattenSpec
+            spec.partial || _check_required(spec.schema, values[idx]::Vector{Any})
+        elseif !isassigned(values, idx) && _is_required(spec)
+            throw(CLIError("missing required argument $(_label(spec))"))
+        end
+    end
+    return nothing
+end
+
+# Values follow field order when the specs are a permutation of the type's fields, and
+# spec order otherwise.
+function _construct(schema::CommandSchema{T}, values::Vector{Any}) where {T}
+    names = map(spec -> spec.field, schema.specs)
+    fields = T isa DataType && isstructtype(T) ? fieldnames(T) : ()
+    args = if length(fields) == length(names) && names != fields && issetequal(names, fields)
+        Tuple(values[findfirst(==(field), names)] for field in fields)
+    else
+        Tuple(values)
+    end
+    applicable(T, args...) ||
+        throw(ArgumentError("no constructor of $T accepts the schema fields $(join(names, ", ")): the view has no matching constructor; use partial=true to parse it without constructing $T"))
+    return T(args...)
+end
+
 function _finalize_full(schema::CommandSchema, values::Vector{Any})
-    schema.type === Nothing &&
-        throw(ArgumentError("cannot construct a command for a CommandSchema with type Nothing; pass partial=true"))
     for (idx, spec) in pairs(schema.specs)
         if spec isa FlattenSpec
             child = if spec.partial
@@ -329,23 +375,19 @@ function _finalize_full(schema::CommandSchema, values::Vector{Any})
                 _finalize_full(spec.schema, values[idx]::Vector{Any})
             end
             values[idx] = isnothing(spec.build) ? child : spec.build(child)
-        else
-            isassigned(values, idx) && continue
-            if _is_required(spec)
-                throw(CLIError("missing required argument $(_label(spec))"))
-            end
+        elseif !isassigned(values, idx)
             values[idx] = spec.default()
         end
     end
-    return schema.type(values...)
+    return _construct(schema, values)
 end
 
 function _parse_schema(schema::CommandSchema, argv, program, partial::Bool = false)
-    !partial && schema.type === Nothing &&
-        throw(ArgumentError("cannot construct a command for a CommandSchema with type Nothing; pass partial=true"))
+    partial || _check_constructible(schema)
     values = _allocate_values(schema)
     help_target = _walk_tokens!(values, schema, argv, program, partial)
     help_target isa _HelpTarget && return help_target
     partial && return _partial_result(schema, values)
+    _check_required(schema, values)
     return _finalize_full(schema, values)
 end

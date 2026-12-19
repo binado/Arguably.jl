@@ -564,7 +564,7 @@ end
 @command struct FlattenParentPartialChild
     @positional input::String
     @option env::String
-    @flatten auth::FlattenAuth partial
+    @flatten auth::Arguably.Partial schema = Arguably.schema(FlattenAuth) partial
 end
 
 @command struct FlattenParentNested
@@ -575,7 +575,7 @@ end
 @command struct FlattenParentNestedPartial
     @positional input::String
     @option env::String
-    @flatten mid::FlattenNestedMid partial
+    @flatten mid::Arguably.Partial schema = Arguably.schema(FlattenNestedMid) partial
 end
 
 @command struct FlattenOnlyHiddenChild
