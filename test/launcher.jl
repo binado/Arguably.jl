@@ -159,4 +159,65 @@ end
     end
 end
 
+@command struct LauncherChild
+    @option level::Int
+    @option name::String = "n"
+end
+
+@command struct LauncherFlat
+    @positional src::String
+    @flatten child::LauncherChild
+end
+
+struct LauncherProgrammatic
+    a::Int
+end
+
+Arguably.schema(::Type{LauncherProgrammatic}) = Arguably.CommandSchema(
+    LauncherProgrammatic,
+    (Arguably.OptionSpec(:a, Int),);
+    description = "Programmatic command.",
+)
+
+@subcommands LauncherMixed LauncherFlat LauncherProgrammatic
+
+@testset "Launcher with programmatic and flattened commands" begin
+    function launch(T, argv)
+        out, err, got = IOBuffer(), IOBuffer(), Ref{Any}(nothing)
+        status = Arguably.main(cmd -> got[] = cmd, T, argv; program = "tool", out, err, color = :never)
+        return status, String(take!(out)), String(take!(err)), got[]
+    end
+    try_help(prefix) = "Try '$prefix --help' for more information.\n"
+
+    @test launch(LauncherFlat, ["x", "--level", "2"]) == (0, "", "", LauncherFlat("x", LauncherChild(2, "n")))
+    @test launch(LauncherFlat, ["x"]) ==
+        (2, "", "tool: missing required argument --level\n" * try_help("tool"), nothing)
+    @test launch(LauncherFlat, ["x", "--level", "z"]) ==
+        (2, "", "tool: invalid value \"z\" for --level (expected Int64)\n" * try_help("tool"), nothing)
+    @test launch(LauncherProgrammatic, ["--a", "3"]) == (0, "", "", LauncherProgrammatic(3))
+    @test launch(LauncherProgrammatic, String[]) ==
+        (2, "", "tool: missing required argument --a\n" * try_help("tool"), nothing)
+    @test launch(LauncherProgrammatic, ["--a", "z"]) ==
+        (2, "", "tool: invalid value \"z\" for --a (expected Int64)\n" * try_help("tool"), nothing)
+
+    @test launch(LauncherMixed, ["launcher-flat", "x", "--level", "2"]) ==
+        (0, "", "", LauncherFlat("x", LauncherChild(2, "n")))
+    @test launch(LauncherMixed, ["launcher-flat", "x"]) == (
+        2, "", "tool launcher-flat: missing required argument --level\n" * try_help("tool launcher-flat"), nothing,
+    )
+    @test launch(LauncherMixed, ["launcher-flat", "x", "--level=z"]) == (
+        2, "", "tool launcher-flat: invalid value \"z\" for --level (expected Int64)\n" * try_help("tool launcher-flat"), nothing,
+    )
+    @test launch(LauncherMixed, ["launcher-programmatic", "--a", "3"]) == (0, "", "", LauncherProgrammatic(3))
+    @test launch(LauncherMixed, ["launcher-programmatic"]) == (
+        2, "", "tool launcher-programmatic: missing required argument --a\n" * try_help("tool launcher-programmatic"), nothing,
+    )
+    @test launch(LauncherMixed, ["launcher-programmatic", "--a", "z"]) == (
+        2, "", "tool launcher-programmatic: invalid value \"z\" for --a (expected Int64)\n" * try_help("tool launcher-programmatic"), nothing,
+    )
+    @test launch(LauncherMixed, ["launcher-programmatic", "--help"]) ==
+        (0, Arguably.help(LauncherProgrammatic; program = "tool launcher-programmatic"), "", nothing)
+    @test startswith(launch(LauncherMixed, ["launcher-programmatic", "--help"])[2], "Programmatic command.\n\nUsage: tool launcher-programmatic ")
+end
+
 end
