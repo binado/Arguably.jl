@@ -78,6 +78,158 @@ const _PROGRAMMATIC_PARENT_SCHEMA = Arguably.CommandSchema(
     ),
 )
 
+@command struct ShortChild
+    @option port::Int = 80 short = 'p'
+end
+
+@command struct ShortParent
+    @option verbose::Bool short = 'v'
+    @flatten child::ShortChild
+end
+
+struct MidOpts
+    name::String
+    net::NetworkView
+end
+
+struct MidPartialOpts
+    name::String
+    net::Arguably.Partial
+end
+
+const _MID_SCHEMA = Arguably.CommandSchema(
+    MidOpts,
+    (
+        Arguably.OptionSpec(:name, String; default = () -> "mid"),
+        Arguably.FlattenSpec(:net, _NETWORK_VIEW_SCHEMA; partial = true, build = _build_network),
+    ),
+)
+
+const _MID_PARTIAL_SCHEMA = Arguably.CommandSchema(
+    MidPartialOpts,
+    (
+        Arguably.OptionSpec(:name, String; default = () -> "mid"),
+        Arguably.FlattenSpec(:net, _NETWORK_VIEW_SCHEMA; partial = true),
+    ),
+)
+
+Arguably.schema(::Type{MidOpts}) = _MID_SCHEMA
+Arguably.schema(::Type{MidPartialOpts}) = _MID_PARTIAL_SCHEMA
+
+@command struct NestedBuiltParent
+    @flatten mid::MidOpts
+end
+
+@command struct NestedPartialParent
+    @flatten mid::MidPartialOpts
+end
+
+# Field order differs from spec order.
+struct Conn
+    user::String
+    host::String
+end
+
+const _CONN_SCHEMA = Arguably.CommandSchema(
+    Conn,
+    (Arguably.OptionSpec(:host, String), Arguably.OptionSpec(:user, String)),
+)
+
+struct Wide
+    a::Int
+    b::Int
+    c::Int
+    Wide(a::Int, b::Int) = new(a, b, 0)
+end
+
+const _WIDE_VIEW = Arguably.CommandSchema(
+    Wide,
+    (Arguably.OptionSpec(:a, Int), Arguably.OptionSpec(:b, Int)),
+)
+
+struct Pair2
+    x::Int
+    y::Int
+end
+
+const _PAIR_VIEW = Arguably.CommandSchema(Pair2, (Arguably.OptionSpec(:x, Int),))
+
+abstract type AbstractThing end
+struct ConcreteThing <: AbstractThing
+    n::Int
+end
+AbstractThing(n::Int) = ConcreteThing(n)
+
+const _ABSTRACT_SCHEMA = Arguably.CommandSchema(AbstractThing, (Arguably.OptionSpec(:n, Int),))
+
+struct ThrowingCtor
+    n::Int
+    ThrowingCtor(::Int) = error("constructor failure")
+end
+
+const _THROWING_CTOR_SCHEMA = Arguably.CommandSchema(ThrowingCtor, (Arguably.OptionSpec(:n, Int),))
+
+const _CALLS = Symbol[]
+
+struct Inner
+    level::String
+end
+
+struct Outer
+    inner::Inner
+    input::String
+end
+
+const _INNER_SCHEMA = Arguably.CommandSchema(
+    Inner,
+    (Arguably.OptionSpec(:level, String; default = () -> (push!(_CALLS, :default); "info")),),
+)
+
+function _recording_build(inner)
+    push!(_CALLS, :build)
+    return inner
+end
+
+const _OUTER_SCHEMA = Arguably.CommandSchema(
+    Outer,
+    (
+        Arguably.FlattenSpec(:inner, _INNER_SCHEMA; build = _recording_build),
+        Arguably.OptionSpec(:input, String),
+    ),
+)
+
+Arguably.schema(::Type{Outer}) = _OUTER_SCHEMA
+
+struct RecordingChild
+    n::Int
+    RecordingChild(n::Int) = (push!(_CALLS, :child); new(n))
+end
+
+struct ChildParent
+    child::RecordingChild
+    input::String
+end
+
+const _CHILD_SCHEMA = Arguably.CommandSchema(
+    RecordingChild,
+    (Arguably.OptionSpec(:n, Int; default = () -> (push!(_CALLS, :child_default); 1)),),
+)
+
+const _CHILD_PARENT_SCHEMA = Arguably.CommandSchema(
+    ChildParent,
+    (Arguably.FlattenSpec(:child, _CHILD_SCHEMA), Arguably.PositionalSpec(:input, String)),
+)
+
+struct ViewParent
+    net::Arguably.Partial
+    name::String
+end
+
+const _NOTHING_CHILD_PARENT = Arguably.CommandSchema(
+    ViewParent,
+    (Arguably.FlattenSpec(:net, _NETWORK_VIEW_SCHEMA), Arguably.OptionSpec(:name, String; default = "x")),
+)
+
 @testset "Flattened option parsing" begin
     @testset "Regular @flatten full parse" begin
         cmd = Arguably.parse(RunCommand, ["data.csv", "--level", "debug", "-v"])
@@ -164,6 +316,109 @@ const _PROGRAMMATIC_PARENT_SCHEMA = Arguably.CommandSchema(
         @test p_child_parent.built.port === Arguably.unset
         @test isempty(collect(pairs(p_child_parent)))
         @test isempty(Test.detect_ambiguities(Arguably))
+    end
+
+    @testset "Short options of a flattened child" begin
+        @test Arguably.parse(ShortParent, ["-p", "9090"]) == ShortParent(false, ShortChild(9090))
+        @test Arguably.parse(ShortParent, ["-p9090"]) == ShortParent(false, ShortChild(9090))
+        @test Arguably.parse(ShortParent, ["-vp9090"]) == ShortParent(true, ShortChild(9090))
+        @test Arguably.parse(ShortParent, ["-vp", "7"]) == ShortParent(true, ShortChild(7))
+        @test Arguably.parse(ShortParent, String[]) == ShortParent(false, ShortChild(80))
+    end
+
+    @testset "partial and build on a flatten nested in a regular child" begin
+        built = Arguably.parse(NestedBuiltParent, ["--port", "9090", "-t"])
+        @test built == NestedBuiltParent(MidOpts("mid", NetworkView(9090, true)))
+        @test Arguably.parse(NestedBuiltParent, String[]).mid.net == NetworkView(8080, false)
+
+        kept = Arguably.parse(NestedPartialParent, ["--name", "n", "--port", "9090"])
+        @test kept.mid.name == "n"
+        @test kept.mid.net isa Arguably.Partial{Nothing}
+        @test kept.mid.net.port == 9090
+        @test kept.mid.net.tls === Arguably.unset
+
+        # With partial=true on the parent, build is not called and every child is a Partial.
+        p = Arguably.parse(NestedBuiltParent, ["--port", "9090"]; partial = true)
+        @test p.mid isa Arguably.Partial{MidOpts}
+        @test p.mid.net isa Arguably.Partial{Nothing}
+        @test p.mid.net.port == 9090
+    end
+
+    @testset "Values follow field order when specs are a permutation" begin
+        conn = Arguably.parse(_CONN_SCHEMA, ["--host", "H", "--user", "U"])
+        @test conn == Conn("U", "H")
+        help = Arguably.help(_CONN_SCHEMA)
+        @test first(findfirst("--host", help)) < first(findfirst("--user", help))
+    end
+
+    @testset "Views keep spec order and report a missing constructor" begin
+        @test Arguably.parse(_WIDE_VIEW, ["--a", "1", "--b", "2"]) == Wide(1, 2)
+
+        err = try
+            Arguably.parse(_PAIR_VIEW, ["--x", "1"])
+            nothing
+        catch err
+            err
+        end
+        @test err isa ArgumentError
+        @test occursin("Pair2", err.msg) && occursin("x", err.msg)
+        @test occursin("no matching constructor", err.msg) && occursin("partial=true", err.msg)
+
+        @test Arguably.parse(_ABSTRACT_SCHEMA, ["--n", "3"]) == ConcreteThing(3)
+
+        # Errors thrown inside a constructor propagate unchanged.
+        @test_throws ErrorException("constructor failure") Arguably.parse(_THROWING_CTOR_SCHEMA, ["--n", "1"])
+    end
+
+    @testset "Required arguments are checked before anything runs" begin
+        empty!(_CALLS)
+        err = try
+            Arguably.parse(_OUTER_SCHEMA, String[])
+            nothing
+        catch err
+            err
+        end
+        @test err isa Arguably.CLIError
+        @test err.message == "missing required argument --input"
+        @test isempty(_CALLS)
+
+        empty!(_CALLS)
+        @test_throws Arguably.CLIError Arguably.parse(_CHILD_PARENT_SCHEMA, String[])
+        @test isempty(_CALLS)
+
+        out, errio = IOBuffer(), IOBuffer()
+        status = Arguably.main(identity, Outer, String[]; out, err = errio)
+        @test status == 2
+        @test occursin("missing required argument --input", String(take!(errio)))
+        @test isempty(_CALLS)
+
+        ok = Arguably.parse(_OUTER_SCHEMA, ["--input", "x"])
+        @test ok == Outer(Inner("info"), "x")
+        @test _CALLS == [:default, :build]
+    end
+
+    @testset "Flattening a schema without a type" begin
+        @test Arguably.FlattenSpec(:net, _NETWORK_VIEW_SCHEMA) isa Arguably.FlattenSpec
+        err = try
+            Arguably.parse(_NOTHING_CHILD_PARENT, String[])
+            nothing
+        catch err
+            err
+        end
+        @test err isa ArgumentError
+        @test occursin("net", err.msg) && occursin("mark that flatten `partial`", err.msg)
+        @test !occursin("pass partial=true", err.msg)
+
+        top = try
+            Arguably.parse(_NETWORK_VIEW_SCHEMA, String[])
+            nothing
+        catch err
+            err
+        end
+        @test top isa ArgumentError && occursin("pass partial=true", top.msg)
+
+        p = Arguably.parse(_NOTHING_CHILD_PARENT, ["--port", "1"]; partial = true)
+        @test p.net.port == 1
     end
 end
 

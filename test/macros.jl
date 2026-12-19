@@ -718,7 +718,62 @@ end
     @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option other::String aliases=(\"log-level\",)") isa ArgumentError
     @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option no_verbose::String = \"x\"") isa ArgumentError
     @test flatten_error("@flatten nested::Any schema=_FLATTEN_NESTED\n@option format::String") isa ArgumentError
-    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@flatten log::Any schema=_FLATTEN_NESTED") isa ErrorException
+
+    function error_message(fields)
+        err = flatten_error(fields)
+        @test err isa ArgumentError
+        return err isa ArgumentError ? err.msg : ""
+    end
+
+    @test error_message("@flatten log::Any schema=_FLATTEN_LOG\n@flatten log::Any schema=_FLATTEN_NESTED") == "duplicate field: log"
+    @test error_message("@option a::Int\n@option a::String") == "duplicate field: a"
+    @test error_message("@positional a::Int\n@flatten a::Any schema=_FLATTEN_LOG") == "duplicate field: a"
+
+    # A description above @flatten would be dropped silently.
+    @test occursin("unused field description", error_message("\"Logging options.\"\n@flatten log::_FLATTEN_LOG"))
+
+    # A partial flatten without build stores a Partial, so the field must accept one.
+    msg = error_message("@flatten log::_FLATTEN_LOG partial")
+    @test occursin("log", msg) && occursin("build=fn", msg) && occursin("Arguably.Partial", msg) && occursin("drop partial", msg)
+    @test isnothing(flatten_error("@flatten log::Arguably.Partial schema=_FLATTEN_LOG partial"))
+    @test isnothing(flatten_error("@flatten log::Any schema=_FLATTEN_LOG partial"))
+    @test isnothing(flatten_error("@flatten log::_FLATTEN_LOG partial build=identity"))
+    @test isnothing(flatten_error("@flatten log::_FLATTEN_LOG"))
+end
+
+@testset "Direct spec and schema rejections" begin
+    function message(f)
+        err = try
+            f()
+            nothing
+        catch err
+            err
+        end
+        @test err isa ArgumentError
+        return err isa ArgumentError ? err.msg : ""
+    end
+
+    @test message(() -> Arguably.OptionSpec(:a, String; long = "--x")) == "invalid option name: \"--x\""
+    @test message(() -> Arguably.OptionSpec(:a, String; short = "v")) ==
+        "short alias must be an ASCII letter such as short='o', got \"v\""
+    @test message(() -> Arguably.OptionSpec(:a, Int; required = true)) ==
+        "required is only supported on vector fields, got Int64"
+    @test message(() -> Arguably.CommandSchema((Arguably.OptionSpec(:a, Bool; parser = identity),))) ==
+        "Boolean switches cannot have a custom parser"
+    @test message(() -> Arguably.CommandSchema((1,))) ==
+        "CommandSchema specs must be PositionalSpec, OptionSpec, or FlattenSpec values"
+    @test message(
+        () -> Arguably.CommandSchema(
+            (Arguably.PositionalSpec(:a, Vector{String}), Arguably.PositionalSpec(:b, String)),
+        )
+    ) == "only the last positional argument may be a vector"
+
+    from_vector = Arguably.CommandSchema([Arguably.OptionSpec(:a, Int), Arguably.PositionalSpec(:b, String)])
+    @test from_vector.specs isa Tuple
+    @test length(from_vector.specs) == 2
+
+    @test occursin("was not declared with @command", message(() -> Arguably.schema(NotACommand)))
+    @test occursin("Arguably.schema", message(() -> Arguably.command_spec(NotACommand)))
 end
 
 end

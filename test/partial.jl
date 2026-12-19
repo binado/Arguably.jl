@@ -50,6 +50,15 @@ const _VIEW_SCHEMA = Arguably.CommandSchema(
     description = "Network options",
 )
 
+struct VectorDefaults
+    xs::Vector{String}
+end
+
+const _VECTOR_DEFAULT_SCHEMA = Arguably.CommandSchema(
+    VectorDefaults,
+    (Arguably.OptionSpec(:xs, Vector{String}; default = ["a"]),),
+)
+
 @command struct SubA
     @option x::Int = 1
 end
@@ -129,24 +138,54 @@ end
     end
 
     @testset "HelpRequested with partial=true" begin
-        err_long = try
-            Arguably.parse(_VIEW_SCHEMA, ["--help"]; partial = true)
-            nothing
-        catch err
-            err
+        for (argv, long) in ((["--help"], true), (["-h"], false))
+            err = try
+                Arguably.parse(_VIEW_SCHEMA, argv; partial = true)
+                nothing
+            catch err
+                err
+            end
+            @test err isa Arguably.HelpRequested
+            @test err.text == Arguably.help(_VIEW_SCHEMA; partial = true, long)
+            @test err.text != Arguably.help(_VIEW_SCHEMA; partial = false, long)
+            usage = first(filter(startswith("Usage:"), split(err.text, '\n')))
+            @test usage == "Usage: command [OPTIONS]"
+            @test occursin("Usage: command [OPTIONS] --port <Int64>", Arguably.help(_VIEW_SCHEMA; long))
         end
-        @test err_long isa Arguably.HelpRequested
-        @test occursin("Usage: command [OPTIONS]", err_long.text)
-        @test !occursin("--port <INT>", first(split(err_long.text, '\n')))
+    end
 
-        err_short = try
-            Arguably.parse(_VIEW_SCHEMA, ["-h"]; partial = true)
-            nothing
-        catch err
-            err
-        end
-        @test err_short isa Arguably.HelpRequested
-        @test occursin("Usage: command [OPTIONS]", err_short.text)
+    @testset "Equality, isequal, and hash" begin
+        a = Arguably.parse(_LOGGING_SCHEMA, ["--level", "info"]; partial = true)
+        b = Arguably.parse(_LOGGING_SCHEMA, ["--level", "debug"]; partial = true)
+        c = Arguably.parse(_LOGGING_SCHEMA, ["--level", "info"]; partial = true)
+        @test a == c && isequal(a, c) && hash(a) == hash(c)
+        @test a != b && !isequal(a, b)
+        @test a != Arguably.parse(_LOGGING_SCHEMA, String[]; partial = true)
+
+        zero_schema = Arguably.CommandSchema((Arguably.OptionSpec(:x, Float64),))
+        pos = Arguably.parse(zero_schema, ["--x", "0.0"]; partial = true)
+        neg = Arguably.parse(zero_schema, ["--x=-0.0"]; partial = true)
+        @test pos == neg
+        @test !isequal(pos, neg)
+        @test hash(pos) != hash(neg)
+        nan1 = Arguably.parse(zero_schema, ["--x", "NaN"]; partial = true)
+        nan2 = Arguably.parse(zero_schema, ["--x", "NaN"]; partial = true)
+        @test nan1 != nan2
+        @test isequal(nan1, nan2) && hash(nan1) == hash(nan2)
+
+        nullable = Arguably.CommandSchema((Arguably.OptionSpec(:o, Union{Nothing, String}),))
+        @test isequal(Arguably.parse(nullable, String[]; partial = true), Arguably.parse(nullable, String[]; partial = true))
+        @test isequal(
+            Arguably.parse(nullable, ["--o", "x"]; partial = true),
+            Arguably.parse(nullable, ["--o", "x"]; partial = true),
+        )
+    end
+
+    @testset "Vector defaults are copied on each parse" begin
+        first_parse = Arguably.parse(_VECTOR_DEFAULT_SCHEMA, String[])
+        push!(first_parse.xs, "b")
+        @test Arguably.parse(_VECTOR_DEFAULT_SCHEMA, String[]).xs == ["a"]
+        @test Arguably.parse(_VECTOR_DEFAULT_SCHEMA, String[]).xs !== first_parse.xs
     end
 
     @testset "Error paths" begin

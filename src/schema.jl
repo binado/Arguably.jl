@@ -2,7 +2,8 @@
     Arguably.Unset
 
 Singleton type of [`Arguably.unset`](@ref), used as a sentinel for omitted default
-values in [`Arguably.OptionSpec`](@ref) and [`Arguably.PositionalSpec`](@ref).
+values in [`Arguably.OptionSpec`](@ref) and [`Arguably.PositionalSpec`](@ref), and for
+omitted arguments in an [`Arguably.Partial`](@ref).
 """
 struct Unset end
 
@@ -11,7 +12,8 @@ struct Unset end
 
 Sentinel value indicating that no explicit default was supplied to
 [`Arguably.OptionSpec`](@ref) or [`Arguably.PositionalSpec`](@ref), allowing
-`default=nothing` to be distinguished from an omitted default.
+`default=nothing` to be distinguished from an omitted default. It also marks an
+argument omitted from an [`Arguably.Partial`](@ref).
 """
 const unset = Unset()
 
@@ -62,7 +64,9 @@ end
 function _resolve_spec_default(::Type{T}, default, required::Bool) where {T}
     default === unset && return _resolve_default(T, required)
     required && throw(ArgumentError("required cannot be combined with a default value"))
-    return default isa Function ? default : () -> default
+    default isa Function && return default
+    # Copy vectors so that each parse gets its own instance.
+    return default isa AbstractVector ? () -> copy(default) : () -> default
 end
 
 struct PositionalSpec{D <: Union{Nothing, Function}, P, V} <: ArgumentSpec
@@ -86,7 +90,9 @@ Keyword arguments mirror [`@positional`](@ref):
 - `description::AbstractString = ""`: help text shown in usage output.
 - `default = Arguably.unset`: default value or zero-argument default factory; when `unset`,
   `Union{Nothing, T}` defaults to `nothing`, `AbstractVector{T}` defaults to an empty
-  vector, and other types are required.
+  vector, and other types are required. Vector defaults are copied on each parse. Other
+  mutable defaults need a zero-argument factory. Any `Function` is called as a factory,
+  so wrap a function-valued default as `() -> f`.
 - `required::Bool = false`: require at least one element for `AbstractVector{T}` fields.
 - `parser = nothing`: custom `text -> value` parser overriding [`Arguably.parse_value`](@ref).
 - `validate = nothing`: predicate `value -> Bool` checked after conversion.
@@ -149,7 +155,6 @@ struct FlagSpec{D <: Function} <: ArgumentSpec
 end
 
 _kebab_field(field::Symbol) = replace(string(field), '_' => '-')
-_option_name(field::Symbol) = "--" * _kebab_field(field)
 _negated_long(long::AbstractString) = "--no-" * chopprefix(long, "--")
 
 function _normalize_aliases(aliases)
@@ -181,9 +186,12 @@ Keyword arguments mirror [`@option`](@ref):
 - `description::AbstractString = ""`: help text shown in usage output.
 - `default = Arguably.unset`: default value or zero-argument default factory; when `unset`,
   `Union{Nothing, T}` defaults to `nothing`, `AbstractVector{T}` defaults to an empty
-  vector, and other types are required.
+  vector, and other types are required. Vector defaults are copied on each parse. Other
+  mutable defaults need a zero-argument factory. Any `Function` is called as a factory,
+  so wrap a function-valued default as `() -> f`. Exact `Bool` fields default to `false`.
 - `required::Bool = false`: require at least one occurrence for `AbstractVector{T}` fields.
-- `short = nothing`: single ASCII letter short alias (such as `'v'`).
+- `short = nothing`: single ASCII letter short alias (such as `'v'`); `'h'` is reserved
+  for help.
 - `long = nothing`: bare long option name without `--` (defaults to kebab-case of `field`).
 - `aliases = ()`: tuple or vector of bare long alias names without `--`.
 - `parser = nothing`: custom `text -> value` parser overriding [`Arguably.parse_value`](@ref).
@@ -280,7 +288,16 @@ abstract type CLISchema end
 Construct a validated command schema from a tuple or vector of
 [`Arguably.PositionalSpec`](@ref), [`Arguably.OptionSpec`](@ref), and
 [`Arguably.FlattenSpec`](@ref) values.
-When `type` is omitted, it defaults to `Nothing`.
+When `type` is omitted, it defaults to `Nothing`. An empty `description` falls back to
+the docstring of `type`.
+
+A full parse constructs `type` by calling it with one value per spec, in spec order. When
+the spec fields are a permutation of `fieldnames(type)`, the values are passed in field
+order instead, so spec order only controls help order. Otherwise (a subset view, or
+differently named specs for a custom constructor) a constructor must accept the values in
+spec order, and an `ArgumentError` is thrown if none does. A schema without a type can only
+be parsed with `partial=true`, or embedded through a partial
+[`Arguably.FlattenSpec`](@ref).
 
 Bind a schema in a `const` and return it from [`Arguably.schema`](@ref) so
 repeated lookups do not rebuild or revalidate it on every call.
@@ -354,14 +371,18 @@ Embed the options of a child [`Arguably.CommandSchema`](@ref) (or a type with an
 `field`.
 
 The child schema must contain only options (no [`Arguably.PositionalSpec`](@ref)s or
-subcommand groups), and its option spellings must not collide with the parent or other
-flattened schemas.
+subcommand groups), though it may itself flatten further option-only schemas. Its option
+spellings must not collide with the parent or other flattened schemas.
 
 Keyword arguments mirror [`@flatten`](@ref):
 - `partial::Bool = false`: when `true`, always parse the child as an
-  [`Arguably.Partial`](@ref) even during a full parse of the parent.
+  [`Arguably.Partial`](@ref) even during a full parse of the parent. With `partial=true`
+  on the parent, every child becomes a `Partial` and `build` is not called.
 - `build = nothing`: optional callable applied to the parsed child value (or
   `Partial` when `partial=true`) before constructing the parent command.
+
+A flattened child with `partial=true` and no `build` is passed to the parent constructor as
+an [`Arguably.Partial`](@ref), so the parent field must be able to hold one.
 """
 function FlattenSpec(
         field::Symbol,
@@ -411,11 +432,13 @@ const _LOGGING_SCHEMA = Arguably.CommandSchema(Logging, (...))
 Arguably.schema(::Type{Logging}) = _LOGGING_SCHEMA
 ```
 """
-schema(::Type{T}) where {T} = throw(ArgumentError("$T was not declared with @command"))
+schema(::Type{T}) where {T} =
+    throw(ArgumentError("$T was not declared with @command; define Arguably.schema(::Type{$T}) to attach a CommandSchema"))
 
 function command_spec(::Type{T}) where {T}
     s = schema(T)
-    s isa CommandSchema || throw(ArgumentError("$T was not declared with @command"))
+    s isa CommandSchema ||
+        throw(ArgumentError("$T was not declared with @command; define Arguably.schema(::Type{$T}) to return a CommandSchema"))
     return s.specs
 end
 
@@ -434,8 +457,7 @@ end
 
 # A vector field defaults to an empty vector unless marked `required`, and a
 # nullable scalar `Union{Nothing, T}` (excluding `Any` and `Nothing`) defaults
-# to `nothing`. The field type is only known once the declaration is evaluated,
-# so this is called from the generated `CommandSchema`.
+# to `nothing`. This runs in the `OptionSpec` and `PositionalSpec` constructors.
 function _implicit_default(T::Type)
     inner = Base.nonnothingtype(T)
     inner === Union{} && return nothing
