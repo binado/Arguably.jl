@@ -476,4 +476,172 @@ end
     end
 end
 
+@testset "Standalone CommandSchema and partial help" begin
+    view_schema = Arguably.CommandSchema(
+        (
+            Arguably.PositionalSpec(:input, String; description = "Input path."),
+            Arguably.OptionSpec(:output_file, String; short = 'o', description = "Output path."),
+            Arguably.OptionSpec(:verbose, Bool; short = 'v', description = "Verbose output."),
+        );
+        description = "Process an input file.",
+    )
+    rendered = Arguably.help(view_schema)
+    @test startswith(rendered, "Process an input file.\n\nUsage: command [OPTIONS] --output-file <String> <input>\n")
+    @test occursin("  -o, --output-file <String>", rendered)
+
+    io = IOBuffer()
+    @test Arguably.help(io, view_schema; program = "proc", long = false) === nothing
+    short_rendered = String(take!(io))
+    @test startswith(short_rendered, "Process an input file.\n\nUsage: proc [OPTIONS] --output-file <String> <input>\n")
+
+    # type=Nothing with empty description must not render Core.Nothing's docstring.
+    no_desc = Arguably.CommandSchema((Arguably.OptionSpec(:port, Int),))
+    @test startswith(Arguably.help(no_desc), "Usage: command --port <Int64>\n")
+
+    # Typed CommandSchema falls back to type docstring when description is empty, and overrides when non-empty.
+    typed_fallback = Arguably.CommandSchema(ExportCatalog, (Arguably.OptionSpec(:output_file, String),))
+    @test startswith(Arguably.help(typed_fallback), "Export catalog data.\n\nUsage: export-catalog --output-file <String>\n")
+    typed_override = Arguably.CommandSchema(
+        ExportCatalog,
+        (Arguably.OptionSpec(:output_file, String),);
+        description = "Custom summary.",
+    )
+    @test startswith(Arguably.help(typed_override), "Custom summary.\n\nUsage: export-catalog --output-file <String>\n")
+
+    # partial=true folds options without defaults into [OPTIONS] while keeping positionals.
+    @test startswith(Arguably.help(Required; partial = true), "Usage: required [OPTIONS]\n")
+    @test startswith(Arguably.help(Publish; partial = true), "Usage: publish [OPTIONS] <file>\n")
+    @test startswith(Arguably.help(view_schema; partial = true), "Process an input file.\n\nUsage: command [OPTIONS] <input>\n")
+
+    io_partial = IOBuffer()
+    @test Arguably.help(io_partial, view_schema; program = "proc", partial = true) === nothing
+    @test startswith(String(take!(io_partial)), "Process an input file.\n\nUsage: proc [OPTIONS] <input>\n")
+
+    # A command with no visible options does not gain [OPTIONS] under partial=true.
+    positional_only = Arguably.CommandSchema((Arguably.PositionalSpec(:input, String),))
+    @test startswith(Arguably.help(positional_only; partial = true), "Usage: command <input>\n")
+
+    # Throwing default thunks must not be evaluated during partial=true help.
+    help_default_calls[] = 0
+    throwing_schema = Arguably.CommandSchema(
+        (
+            Arguably.OptionSpec(:dest, String; default = throwing_default),
+            Arguably.OptionSpec(:required_opt, String),
+        )
+    )
+    @test startswith(Arguably.help(throwing_schema; partial = true), "Usage: command [OPTIONS]\n")
+    @test help_default_calls[] == 0
+end
+
+@command struct FlattenLogging
+    "Log level."
+    @option level::String = "info"
+    "Verbose logging."
+    @option verbose::Bool short = 'v'
+    @option secret::String = "x" hidden
+end
+
+@command struct FlattenAuth
+    "API token."
+    @option token::String
+    @option internal_key::String hidden
+end
+
+@command struct FlattenNestedMid
+    "Mid-level option."
+    @option region::String
+    @flatten logging::FlattenLogging
+end
+
+@command struct FlattenParentRegular
+    @positional input::String
+    @option dry_run::Bool
+    @flatten logging::FlattenLogging
+    @flatten auth::FlattenAuth
+    @option format::String
+end
+
+@command struct FlattenParentPartialChild
+    @positional input::String
+    @option env::String
+    @flatten auth::Arguably.Partial schema = Arguably.schema(FlattenAuth) partial
+end
+
+@command struct FlattenParentNested
+    @positional input::String
+    @flatten mid::FlattenNestedMid
+end
+
+@command struct FlattenParentNestedPartial
+    @positional input::String
+    @option env::String
+    @flatten mid::Arguably.Partial schema = Arguably.schema(FlattenNestedMid) partial
+end
+
+@command struct FlattenOnlyHiddenChild
+    @option hidden_flag::Bool hidden
+end
+
+@command struct FlattenParentHiddenOnly
+    @option required_opt::String
+    @flatten hidden_child::FlattenOnlyHiddenChild
+end
+
+@testset "Flattened options in help" begin
+    regular = Arguably.help(FlattenParentRegular)
+    @test startswith(regular, "Usage: flatten-parent-regular [OPTIONS] --token <String> --format <String> <input>\n")
+    # Visible options appear once in declaration order; hidden child options stay omitted.
+    options_section = last(split(regular, "Options:\n"; limit = 2))
+    dry_idx = findfirst("  --dry-run / --no-dry-run", options_section)
+    level_idx = findfirst("  --level <String>", options_section)
+    verbose_idx = findfirst("  -v, --verbose / --no-verbose", options_section)
+    token_idx = findfirst("  --token <String>", options_section)
+    format_idx = findfirst("  --format <String>", options_section)
+    @test !isnothing(dry_idx) && !isnothing(level_idx) && !isnothing(verbose_idx) && !isnothing(token_idx) && !isnothing(format_idx)
+    @test first(dry_idx) < first(level_idx) < first(verbose_idx) < first(token_idx) < first(format_idx)
+    @test length(findall("  --level <String>", options_section)) == 1
+    @test length(findall("  --token <String>", options_section)) == 1
+    @test !occursin("--secret", regular)
+    @test !occursin("--internal-key", regular)
+
+    # Partial flattened child folds its required options into [OPTIONS] while keeping parent required options/positionals.
+    partial_child = Arguably.help(FlattenParentPartialChild)
+    @test startswith(partial_child, "Usage: flatten-parent-partial-child [OPTIONS] --env <String> <input>\n")
+    @test occursin("  --token <String>", partial_child)
+    @test !occursin("--internal-key", partial_child)
+
+    # help(...; partial=true) folds both parent and regular child required options into [OPTIONS].
+    parent_partial = Arguably.help(FlattenParentRegular; partial = true)
+    @test startswith(parent_partial, "Usage: flatten-parent-regular [OPTIONS] <input>\n")
+
+    # Nested flatten preserves declaration order and partial propagation.
+    nested = Arguably.help(FlattenParentNested)
+    @test startswith(nested, "Usage: flatten-parent-nested [OPTIONS] --region <String> <input>\n")
+    @test first(findfirst("--region <String>", nested)) <
+        first(findfirst("--level <String>", nested)) <
+        first(findfirst("-v, --verbose / --no-verbose", nested))
+
+    nested_partial = Arguably.help(FlattenParentNestedPartial)
+    @test startswith(nested_partial, "Usage: flatten-parent-nested-partial [OPTIONS] --env <String> <input>\n")
+    @test occursin("  --region <String>", nested_partial)
+
+    # A child with only hidden options does not add [OPTIONS] to Usage:.
+    hidden_only = Arguably.help(FlattenParentHiddenOnly)
+    @test startswith(hidden_only, "Usage: flatten-parent-hidden-only --required-opt <String>\n")
+    @test !occursin("--hidden-flag", hidden_only)
+
+    # Programmatic FlattenSpec with partial=true on a standalone CommandSchema.
+    prog_schema = Arguably.CommandSchema(
+        (
+            Arguably.PositionalSpec(:target, String),
+            Arguably.FlattenSpec(:auth, FlattenAuth; partial = true),
+            Arguably.OptionSpec(:mode, String),
+        );
+        description = "Programmatic flatten.",
+    )
+    prog_help = Arguably.help(prog_schema; program = "prog")
+    @test startswith(prog_help, "Programmatic flatten.\n\nUsage: prog [OPTIONS] --mode <String> <target>\n")
+    @test occursin("  --token <String>", prog_help)
+end
+
 end

@@ -10,7 +10,21 @@ CurrentModule = Arguably
 @command
 @positional
 @option
+@flatten
 @subcommands
+```
+
+## Programmatic schemas
+
+```@docs
+Arguably.CommandSchema
+Arguably.OptionSpec
+Arguably.PositionalSpec
+Arguably.FlattenSpec
+Arguably.Partial
+Arguably.Unset
+Arguably.unset
+Arguably.schema
 ```
 
 ## Parsing and dispatch

@@ -12,6 +12,7 @@ Base.@kwdef struct ColorTheme
 end
 
 function _summary(T)
+    T === Nothing && return ""
     owner = parentmodule(T)
     binding = Base.Docs.Binding(owner, nameof(T))
     metadata = get(Base.Docs.meta(owner), binding, nothing)
@@ -19,6 +20,15 @@ function _summary(T)
     isempty(metadata.order) && return ""
     return strip(join(metadata.docs[first(metadata.order)].text))
 end
+
+_summary(schema::GroupSchema) = _summary(schema.type)
+
+function _summary(schema::CommandSchema)
+    isempty(schema.description) || return strip(schema.description)
+    return _summary(schema.type)
+end
+
+_default_program(schema::CommandSchema) = schema.type === Nothing ? "command" : _kebab_case(nameof(schema.type))
 
 function _check_color(color)
     color isa Symbol && color in (:auto, :always, :never) && return nothing
@@ -35,11 +45,16 @@ function _color_enabled(io, color)
 end
 
 """
-    Arguably.help(T; program=Arguably._kebab_case(nameof(T)), long=true)
-    Arguably.help(io::IO, T; program=Arguably._kebab_case(nameof(T)), color=:auto, theme=Arguably.ColorTheme(), long=true)
+    Arguably.help(T; program=Arguably._kebab_case(nameof(T)), long=true, partial=false)
+    Arguably.help(schema::Arguably.CommandSchema; program=..., long=true, partial=false)
+    Arguably.help(io::IO, T; program=Arguably._kebab_case(nameof(T)), color=:auto, theme=Arguably.ColorTheme(), long=true, partial=false)
+    Arguably.help(io::IO, schema::Arguably.CommandSchema; program=..., color=:auto, theme=Arguably.ColorTheme(), long=true, partial=false)
 
-Render help for a `@command` or `@subcommands` type. The first form returns a
-plain `String`. The second writes to `io` and returns `nothing`.
+Render help for a `@command` or `@subcommands` type, or a standalone
+[`Arguably.CommandSchema`](@ref). The first forms return a plain `String`.
+The `io` forms write to `io` and return `nothing`. For a standalone
+`CommandSchema`, `program` defaults to `Arguably._kebab_case(nameof(schema.type))`,
+or `"command"` when `schema.type === Nothing`.
 
 `long=true` matches `--help` and follows clap's long-help layout: a summary,
 stacked usage lines, then `Commands:`, `Arguments:`, and `Options:` sections.
@@ -49,8 +64,11 @@ matches `-h`: the same sections, with each description on the item's own line.
 
 Usage alternatives are stacked and aligned under the program name. A group
 lists an options form and a `<COMMAND>` form. Optional positionals use
-`[name]`; required positionals use `<name>`. `[OPTIONS]` appears when the
-command has an optional option other than help.
+`[name]`; required positionals use `<name>`, including with `partial=true`.
+`[OPTIONS]` appears when the command has an optional option other than help.
+When `partial=true`, options without defaults are folded into `[OPTIONS]`
+instead of being listed as required in `Usage:`. The keyword has no effect on
+groups.
 
 Choice names from [`Arguably.choices`](@ref) are shown as
 `[possible values: ...]`. Names that are empty or contain whitespace are
@@ -63,8 +81,17 @@ With `:auto`, a nonempty `NO_COLOR` disables styling, then a nonempty
 precedence. Without that property, styling is enabled on a terminal unless
 `TERM=dumb`. Use `theme` to customize placeholder colors.
 """
-function help(T::Type; program = _kebab_case(nameof(T)), long::Bool = true)
-    return _render_help(_schema(T), program, long)
+function help(T::Type; program = _kebab_case(nameof(T)), long::Bool = true, partial::Bool = false)
+    return _render_help(schema(T), program, long; partial)
+end
+
+function help(
+        schema::CommandSchema;
+        program = _default_program(schema),
+        long::Bool = true,
+        partial::Bool = false,
+    )
+    return _render_help(schema, program, long; partial)
 end
 
 function help(
@@ -74,15 +101,30 @@ function help(
         color = :auto,
         theme::ColorTheme = ColorTheme(),
         long::Bool = true,
+        partial::Bool = false,
     )
     _check_color(color)
-    return _help(io, _schema(T); program, color, theme, long)
+    return _help(io, schema(T); program, color, theme, long, partial)
 end
 
-_render_help(schema::CLISchema, program, long::Bool) = sprint(_write_help, schema, program, ColorTheme(), long)
+function help(
+        io::IO,
+        schema::CommandSchema;
+        program = _default_program(schema),
+        color = :auto,
+        theme::ColorTheme = ColorTheme(),
+        long::Bool = true,
+        partial::Bool = false,
+    )
+    _check_color(color)
+    return _help(io, schema; program, color, theme, long, partial)
+end
 
-function _help(io::IO, schema::CLISchema; program, color, theme::ColorTheme, long::Bool)
-    _write_help(IOContext(io, :color => _color_enabled(io, color)), schema, program, theme, long)
+_render_help(schema::CLISchema, program, long::Bool; partial::Bool = false) =
+    sprint(_write_help, schema, program, ColorTheme(), long, partial)
+
+function _help(io::IO, schema::CLISchema; program, color, theme::ColorTheme, long::Bool, partial::Bool = false)
+    _write_help(IOContext(io, :color => _color_enabled(io, color)), schema, program, theme, long, partial)
     return nothing
 end
 
@@ -104,7 +146,7 @@ function _help_section(io, heading)
 end
 
 function _write_about(io, schema)
-    summary = _summary(schema.type)
+    summary = _summary(schema)
     isempty(summary) && return nothing
     println(io, summary)
     println(io)
@@ -234,12 +276,12 @@ function _write_entries(io, entries, theme, long)
     return long ? _write_long_entries(io, entries, theme) : _write_short_entries(io, entries, theme)
 end
 
-function _write_commands(io, schema)
+function _write_commands(io, group)
     names = String[]
     summaries = String[]
-    for (name, command) in schema.commands
+    for (name, command) in group.commands
         push!(names, name)
-        summary = _summary(command)
+        summary = _summary(schema(command))
         push!(summaries, isempty(summary) ? "" : first(split(summary, '\n')))
     end
     longest = maximum(textwidth, names; init = 0)
@@ -270,14 +312,14 @@ end
 function _write_command_usage(io, program, positionals, options, theme)
     indent = _usage_indent()
     _write_usage_lead(io, program; first = true, indent)
-    if any(!_is_required, options)
+    if any(entry -> !entry.required, options)
         print(io, " ")
         printstyled(io, "[OPTIONS]"; color = theme.highlight)
     end
-    for spec in options
-        _is_required(spec) || continue
+    for entry in options
+        entry.required || continue
         print(io, " ")
-        _print_spans(io, _option_spans(spec; usage = true), theme)
+        _print_spans(io, _option_spans(entry.spec; usage = true), theme)
     end
     for spec in positionals
         print(io, " ")
@@ -301,11 +343,25 @@ function _write_group_usage(io, program, theme)
     return nothing
 end
 
-function _visible_options(schema::CommandSchema)
-    return [spec for spec in schema.specs if !(spec isa PositionalSpec) && !spec.hidden]
+function _collect_visible_options!(options, schema::CommandSchema, partial::Bool)
+    for spec in schema.specs
+        if spec isa PositionalSpec
+            continue
+        elseif spec isa FlattenSpec
+            _collect_visible_options!(options, spec.schema, partial || spec.partial)
+        elseif !spec.hidden
+            push!(options, (spec = spec, required = !partial && _is_required(spec)))
+        end
+    end
+    return options
 end
 
-function _write_help(io, schema::GroupSchema, program, theme, long::Bool)
+function _visible_options(schema::CommandSchema, partial::Bool = false)
+    options = NamedTuple{(:spec, :required), Tuple{ArgumentSpec, Bool}}[]
+    return _collect_visible_options!(options, schema, partial)
+end
+
+function _write_help(io, schema::GroupSchema, program, theme, long::Bool, partial::Bool = false)
     _write_about(io, schema)
     _write_group_usage(io, program, theme)
     _help_section(io, "Commands:")
@@ -314,9 +370,9 @@ function _write_help(io, schema::GroupSchema, program, theme, long::Bool)
     return _write_entries(io, [_help_option_entry(long)], theme, long)
 end
 
-function _write_help(io, schema::CommandSchema, program, theme, long::Bool)
+function _write_help(io, schema::CommandSchema, program, theme, long::Bool, partial::Bool = false)
     positionals = [spec for spec in schema.specs if spec isa PositionalSpec]
-    options = _visible_options(schema)
+    options = _visible_options(schema, partial)
     _write_about(io, schema)
     _write_command_usage(io, program, positionals, options, theme)
     if !isempty(positionals)
@@ -329,7 +385,8 @@ function _write_help(io, schema::CommandSchema, program, theme, long::Bool)
     end
     _help_section(io, "Options:")
     entries = _HelpEntry[]
-    for spec in options
+    for entry in options
+        spec = entry.spec
         push!(entries, _HelpEntry(_option_spans(spec), spec.description, _entry_choices(spec)))
     end
     push!(entries, _help_option_entry(long))

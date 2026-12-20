@@ -44,11 +44,11 @@ using .ImportedCommands
 @subcommands CatalogTool Inspect ExportCatalog
 
 @testset "Public API" begin
-    for sym in (:CLIError, :ColorTheme, :HelpRequested, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value)
+    for sym in (:CLIError, :ColorTheme, :CommandSchema, :FlattenSpec, :HelpRequested, :OptionSpec, :Partial, :PositionalSpec, :Unset, :choices, :completion, :completion_hint, :help, :main, :parse, :parse_value, :schema, :unset)
         @test Base.ispublic(Arguably, sym)
         @test !Base.isexported(Arguably, sym)
     end
-    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option"))
+    for sym in Symbol.(("@command", "@subcommands", "@positional", "@option", "@flatten"))
         @test Base.isexported(Arguably, sym)
     end
     @test !isdefined(Arguably, Symbol("@flag"))
@@ -58,7 +58,7 @@ end
 @testset "Field markers" begin
     parsed = Arguably.parse(QualifiedMarkers, ["here", "--retries=2", "--dry-run"])
     @test parsed.path == "here" && parsed.retries == 2 && parsed.dry_run
-    for marker in ("@positional", "@option")
+    for marker in ("@positional", "@option", "@flatten")
         err = try
             Core.eval(Module(), Meta.parse("using Arguably; $marker x::Bool"))
         catch err
@@ -240,8 +240,8 @@ end
     @test (spaced_custom.target, spaced_custom.port, spaced_custom.verbose) == ("dst", 22, false)
     @test (paren_custom.target, paren_custom.port, paren_custom.verbose) == ("dst", 22, false)
 
-    spaced_specs = Arguably._schema(SpacedAttributes).specs
-    paren_specs = Arguably._schema(ParenthesizedAttributes).specs
+    spaced_specs = Arguably.schema(SpacedAttributes).specs
+    paren_specs = Arguably.schema(ParenthesizedAttributes).specs
     @test length(spaced_specs) == length(paren_specs) == 3
     @test spaced_specs[1].hint === paren_specs[1].hint === :file
     @test spaced_specs[2].short === paren_specs[2].short === 'p'
@@ -319,7 +319,7 @@ end
 end
 
 @testset "Schema types" begin
-    schema = Arguably._schema(Inspect)
+    schema = Arguably.schema(Inspect)
     @test schema isa Arguably.CommandSchema
     @test schema.type === Inspect
     @test schema.specs[1] isa Arguably.PositionalSpec
@@ -331,14 +331,14 @@ end
     @test schema.specs[4] isa Arguably.FlagSpec
     @test schema.specs[4].negated == "--no-verbose"
 
-    group_schema = Arguably._schema(CatalogTool)
+    group_schema = Arguably.schema(CatalogTool)
     @test group_schema isa Arguably.GroupSchema
     @test group_schema.type === CatalogTool
     @test_throws ArgumentError Arguably.command_spec(CatalogTool)
 
-    pos_default = Arguably.PositionalSpec(:x, Int, "desc")
+    pos_default = Arguably.PositionalSpec(:x, Int; description = "desc")
     @test isnothing(pos_default.parser) && isnothing(pos_default.validate)
-    opt_default = Arguably.OptionSpec(:x, Int, "desc", nothing, 'x')
+    opt_default = Arguably.OptionSpec(:x, Int; description = "desc", short = 'x')
     @test isnothing(opt_default.parser) && isnothing(opt_default.validate) && isnothing(opt_default.delimiter)
 end
 
@@ -409,7 +409,7 @@ const Switch = Bool
 end
 
 @testset "Boolean switch inference" begin
-    specs = Arguably._schema(InferredSwitches).specs
+    specs = Arguably.schema(InferredSwitches).specs
     @test specs[1] isa Arguably.PositionalSpec
     @test specs[2] isa Arguably.FlagSpec
     @test specs[3] isa Arguably.FlagSpec
@@ -468,7 +468,7 @@ end
 end
 
 @testset "Short and long name inference and overrides" begin
-    specs = Arguably._schema(InferredAndRenamed).specs
+    specs = Arguably.schema(InferredAndRenamed).specs
     @test specs[1].field === :identity_file
     @test specs[1].long == "--identity"
     @test specs[1].short === 'i'
@@ -574,7 +574,7 @@ const MODULE_OPTION_ALIASES = ("out", "dest")
 end
 
 @testset "Long alias declarations" begin
-    specs = Arguably._schema(LongAliasAttributes).specs
+    specs = Arguably.schema(LongAliasAttributes).specs
     @test specs[1].field === :output_file
     @test specs[1].long == "--output-file"
     @test specs[1].aliases == ("--key",)
@@ -588,6 +588,192 @@ end
     @test specs[3].negated == "--no-dry-run"
     @test specs[3].aliases == ("--simulate", "--check")
     @test specs[3].short === 'd'
+end
+
+@command struct FlattenLogging
+    @option level::String = "info" aliases = ("log-level",)
+    @option verbose::Bool short
+end
+
+@command struct FlattenNested
+    @flatten logging::FlattenLogging
+    @option format::String = "text" short = 'f'
+end
+
+const _CUSTOM_FLATTEN_VIEW = Arguably.CommandSchema(
+    (
+        Arguably.OptionSpec(:port, Int; default = 8080, short = 'p'),
+        Arguably.OptionSpec(:tls, Bool),
+    )
+)
+
+@command struct FlattenParent
+    @positional input::String
+    @flatten logging::FlattenLogging
+    Arguably.@flatten(net::Any, schema = _CUSTOM_FLATTEN_VIEW, partial, build = identity)
+    @option dry_run::Bool
+end
+
+@testset "Flatten declarations and collisions" begin
+    parent_specs = Arguably.schema(FlattenParent).specs
+    @test parent_specs[1] isa Arguably.PositionalSpec
+    @test parent_specs[2] isa Arguably.FlattenSpec
+    @test parent_specs[2].field === :logging
+    @test parent_specs[2].schema === Arguably.schema(FlattenLogging)
+    @test parent_specs[2].partial === false
+    @test parent_specs[2].build === nothing
+
+    @test parent_specs[3] isa Arguably.FlattenSpec
+    @test parent_specs[3].field === :net
+    @test parent_specs[3].schema === _CUSTOM_FLATTEN_VIEW
+    @test parent_specs[3].partial === true
+    @test parent_specs[3].build === identity
+
+    # Programmatic FlattenSpec construction
+    direct = Arguably.FlattenSpec(:log, FlattenLogging)
+    @test direct.field === :log
+    @test direct.schema === Arguably.schema(FlattenLogging)
+    @test !direct.partial
+    @test direct.build === nothing
+
+    from_schema = Arguably.FlattenSpec(:net, _CUSTOM_FLATTEN_VIEW; partial = true, build = identity)
+    @test from_schema.schema === _CUSTOM_FLATTEN_VIEW
+    @test from_schema.partial
+    @test from_schema.build === identity
+
+    # Option-only child and GroupSchema rejections
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, Inspect)
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, CatalogTool)
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, NotACommand)
+    pos_schema = Arguably.CommandSchema((Arguably.PositionalSpec(:x, Int),))
+    @test_throws ArgumentError Arguably.FlattenSpec(:bad, pos_schema)
+
+    # Programmatic CommandSchema collision checks
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:level, String),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:other, String; short = 'v'),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:other, String; aliases = ("log-level",)),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.OptionSpec(:no_verbose, String; default = nothing),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:nested, FlattenNested),
+            Arguably.OptionSpec(:other, String; long = "level"),
+        )
+    )
+    @test_throws ArgumentError Arguably.CommandSchema(
+        (
+            Arguably.FlattenSpec(:log, FlattenLogging),
+            Arguably.FlattenSpec(:log, _CUSTOM_FLATTEN_VIEW),
+        )
+    )
+
+    # Macro declaration errors
+    function flatten_error(fields)
+        m = Module()
+        Core.eval(m, :(using Arguably))
+        Core.eval(m, :(const _FLATTEN_LOG = $FlattenLogging))
+        Core.eval(m, :(const _FLATTEN_NESTED = $FlattenNested))
+        Core.eval(m, :(const _FLATTEN_POS = $Inspect))
+        Core.eval(m, :(const _FLATTEN_GROUP = $CatalogTool))
+        Core.eval(m, :(const _FLATTEN_NOT_CMD = $NotACommand))
+        code = "using Arguably; @command struct BadFlatten\n$fields\nend"
+        return try
+            Core.eval(m, Meta.parse(code))
+            nothing
+        catch err
+            err isa LoadError ? err.error : err
+        end
+    end
+
+    @test flatten_error("@flatten log::FlattenLogging = 1") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging short='l'") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging partial=true") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging schema") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging build") isa ArgumentError
+    @test flatten_error("@flatten log::FlattenLogging partial partial") isa ArgumentError
+    @test flatten_error("@flatten bad::Any schema=_FLATTEN_POS") isa ArgumentError
+    @test flatten_error("@flatten bad::Any schema=_FLATTEN_GROUP") isa ArgumentError
+    @test flatten_error("@flatten bad::Any schema=_FLATTEN_NOT_CMD") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option level::String") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option v::String short") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option other::String aliases=(\"log-level\",)") isa ArgumentError
+    @test flatten_error("@flatten log::Any schema=_FLATTEN_LOG\n@option no_verbose::String = \"x\"") isa ArgumentError
+    @test flatten_error("@flatten nested::Any schema=_FLATTEN_NESTED\n@option format::String") isa ArgumentError
+
+    function error_message(fields)
+        err = flatten_error(fields)
+        @test err isa ArgumentError
+        return err isa ArgumentError ? err.msg : ""
+    end
+
+    @test error_message("@flatten log::Any schema=_FLATTEN_LOG\n@flatten log::Any schema=_FLATTEN_NESTED") == "duplicate field: log"
+    @test error_message("@option a::Int\n@option a::String") == "duplicate field: a"
+    @test error_message("@positional a::Int\n@flatten a::Any schema=_FLATTEN_LOG") == "duplicate field: a"
+
+    # A description above @flatten would be dropped silently.
+    @test occursin("unused field description", error_message("\"Logging options.\"\n@flatten log::_FLATTEN_LOG"))
+
+    # A partial flatten without build stores a Partial, so the field must accept one.
+    msg = error_message("@flatten log::_FLATTEN_LOG partial")
+    @test occursin("log", msg) && occursin("build=fn", msg) && occursin("Arguably.Partial", msg) && occursin("drop partial", msg)
+    @test isnothing(flatten_error("@flatten log::Arguably.Partial schema=_FLATTEN_LOG partial"))
+    @test isnothing(flatten_error("@flatten log::Any schema=_FLATTEN_LOG partial"))
+    @test isnothing(flatten_error("@flatten log::_FLATTEN_LOG partial build=identity"))
+    @test isnothing(flatten_error("@flatten log::_FLATTEN_LOG"))
+end
+
+@testset "Direct spec and schema rejections" begin
+    function message(f)
+        err = try
+            f()
+            nothing
+        catch err
+            err
+        end
+        @test err isa ArgumentError
+        return err isa ArgumentError ? err.msg : ""
+    end
+
+    @test message(() -> Arguably.OptionSpec(:a, String; long = "--x")) == "invalid option name: \"--x\""
+    @test message(() -> Arguably.OptionSpec(:a, String; short = "v")) ==
+        "short alias must be an ASCII letter such as short='o', got \"v\""
+    @test message(() -> Arguably.OptionSpec(:a, Int; required = true)) ==
+        "required is only supported on vector fields, got Int64"
+    @test message(() -> Arguably.CommandSchema((Arguably.OptionSpec(:a, Bool; parser = identity),))) ==
+        "Boolean switches cannot have a custom parser"
+    @test message(() -> Arguably.CommandSchema((1,))) ==
+        "CommandSchema specs must be PositionalSpec, OptionSpec, or FlattenSpec values"
+    @test message(
+        () -> Arguably.CommandSchema(
+            (Arguably.PositionalSpec(:a, Vector{String}), Arguably.PositionalSpec(:b, String)),
+        )
+    ) == "only the last positional argument may be a vector"
+
+    from_vector = Arguably.CommandSchema([Arguably.OptionSpec(:a, Int), Arguably.PositionalSpec(:b, String)])
+    @test from_vector.specs isa Tuple
+    @test length(from_vector.specs) == 2
+
+    @test occursin("was not declared with @command", message(() -> Arguably.schema(NotACommand)))
+    @test occursin("Arguably.schema", message(() -> Arguably.command_spec(NotACommand)))
 end
 
 end

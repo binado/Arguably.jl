@@ -9,6 +9,10 @@ type to control path suggestions without changing the parser, or declare `hint=:
 `hint=:directory` or `hint=:none` directly on the field. A field-level `hint`
 overrides this method, and nonempty [`Arguably.choices`](@ref) take precedence
 over both.
+
+For an option brought in with `@flatten`, extend the method on the child type, not
+the parent. For a [`Arguably.CommandSchema`](@ref) without a type, use `hint=` on
+the spec. Scripts can also be generated from a standalone `CommandSchema`.
 """
 completion_hint(::Type, ::Val) = :none
 
@@ -30,37 +34,51 @@ struct _CompletionModel
     metadata_cases::Vector{String}
 end
 
-function _completion_model(schema::CommandSchema)
-    return _build_completion_model((0 => schema.type,), nothing)
+function _completion_model(cmd_schema::CommandSchema)
+    return _build_completion_model((0 => cmd_schema,), nothing)
 end
 
-function _completion_model(schema::GroupSchema)
-    commands = Tuple(i => command for (i, (_, command)) in enumerate(schema.commands))
-    subcommand_names = String[first(entry) for entry in schema.commands]
+function _completion_model(group::GroupSchema)
+    commands = Tuple(i => schema(command) for (i, (_, command)) in enumerate(group.commands))
+    subcommand_names = String[first(entry) for entry in group.commands]
     return _build_completion_model(commands, subcommand_names)
+end
+
+function _collect_completion_specs!(out, cmd_schema::CommandSchema)
+    for spec in cmd_schema.specs
+        if spec isa FlattenSpec
+            _collect_completion_specs!(out, spec.schema)
+        else
+            push!(out, (spec = spec, owner = cmd_schema.type))
+        end
+    end
+    return out
 end
 
 function _build_completion_model(commands, subcommand_names)
     cmd_entries = _CommandCompletion[]
     option_values = String[]
     metadata_cases = String[]
-    for (idx, command) in commands
+    for (idx, cmd_schema) in commands
         options = String[]
         flag_letters = value_letters = ""
         position = 0
         repeated_position = nothing
-        for spec in command_spec(command)
+        specs_with_owners = NamedTuple{(:spec, :owner), Tuple{ArgumentSpec, Type}}[]
+        _collect_completion_specs!(specs_with_owners, cmd_schema)
+        for (; spec, owner) in specs_with_owners
             if spec isa PositionalSpec
                 target = "$idx:$position"
                 _is_repeated(spec) && (repeated_position = position)
                 position += 1
             else
+                short = spec.short
                 if !spec.hidden
-                    isnothing(spec.short) || push!(options, "-$(spec.short)")
+                    short isa Char && push!(options, "-$(short)")
                     push!(options, spec.long)
                 end
                 if spec isa FlagSpec
-                    isnothing(spec.short) || (flag_letters *= spec.short)
+                    short isa Char && (flag_letters *= short)
                     spec.hidden || push!(options, spec.negated)
                     continue
                 end
@@ -68,15 +86,15 @@ function _build_completion_model(commands, subcommand_names)
                 for alias in spec.aliases
                     target *= "|$idx:$alias"
                 end
-                if !isnothing(spec.short)
-                    value_letters *= spec.short
-                    target *= "|$idx:-$(spec.short)"
+                if short isa Char
+                    value_letters *= short
+                    target *= "|$idx:-$(short)"
                 end
                 push!(option_values, target)
             end
-            hint = isnothing(spec.hint) ? completion_hint(command, Val(spec.field)) : spec.hint
+            hint = isnothing(spec.hint) ? completion_hint(owner, Val(spec.field)) : spec.hint
             hint in (:none, :file, :directory) ||
-                throw(ArgumentError("invalid completion hint $(repr(hint)) for $command.$(spec.field)"))
+                throw(ArgumentError("invalid completion hint $(repr(hint)) for $(owner).$(spec.field)"))
             allowed = _field_choices(spec)
             if !isempty(allowed)
                 push!(metadata_cases, "        $target) values=($(_shell_words(allowed))); mode=choices ;;")
@@ -91,21 +109,34 @@ end
 
 """
     Arguably.completion(T, shell; program=_kebab_case(nameof(T)))
+    Arguably.completion(schema::Arguably.CommandSchema, shell; program=...)
     Arguably.completion(io, T, shell; program=_kebab_case(nameof(T)))
+    Arguably.completion(io, schema::Arguably.CommandSchema, shell; program=...)
 
-Generate a static shell completion script for a command or subcommand group.
-Use `:bash` or `:zsh` for `shell` and set `program` to the installed executable's
-basename. The script completes command and option names, enumerated choices,
-and paths based on [`Arguably.completion_hint`](@ref), without running Julia.
-It can be sourced in Bash, or in Zsh after running `compinit`.
+Generate a static shell completion script for a command, subcommand group, or
+standalone [`Arguably.CommandSchema`](@ref). Use `:bash` or `:zsh` for `shell`
+and set `program` to the installed executable's basename. For a standalone
+`CommandSchema`, `program` defaults to `Arguably._kebab_case(nameof(schema.type))`,
+or `"command"` when `schema.type === Nothing`. The script completes command and
+option names, enumerated choices, and paths based on [`Arguably.completion_hint`](@ref),
+without running Julia. It can be sourced in Bash, or in Zsh after running `compinit`.
 """
 completion(T::Type, shell::Symbol; kwargs...) = sprint(io -> completion(io, T, shell; kwargs...))
+completion(schema::CommandSchema, shell::Symbol; kwargs...) = sprint(io -> completion(io, schema, shell; kwargs...))
 
 function completion(io::IO, T::Type, shell::Symbol; program = _kebab_case(nameof(T)))
+    return _completion(io, schema(T), shell; program)
+end
+
+function completion(io::IO, schema::CommandSchema, shell::Symbol; program = _default_program(schema))
+    return _completion(io, schema, shell; program)
+end
+
+function _completion(io::IO, cli_schema::CLISchema, shell::Symbol; program)
     shell in (:bash, :zsh) || throw(ArgumentError("unsupported completion shell: $shell"))
     occursin(_COMPLETION_PROGRAM, program) ||
         throw(ArgumentError("invalid completion program basename: $(repr(program))"))
-    model = _completion_model(_schema(T))
+    model = _completion_model(cli_schema)
 
     # Encode the basename so e.g. foo-bar and foo_bar don't share shell functions.
     fn = "_arguably_" * bytes2hex(codeunits(program))
