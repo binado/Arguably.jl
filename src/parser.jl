@@ -366,13 +366,13 @@ function _construct(schema::CommandSchema{T}, values::Vector{Any}) where {T}
     return T(args...)
 end
 
-function _finalize_full(schema::CommandSchema, values::Vector{Any})
+function _finalize_full!(schema::CommandSchema, values::Vector{Any})
     for (idx, spec) in pairs(schema.specs)
         if spec isa FlattenSpec
             child = if spec.partial
                 _partial_result(spec.schema, values[idx]::Vector{Any})
             else
-                _finalize_full(spec.schema, values[idx]::Vector{Any})
+                _finalize_full!(spec.schema, values[idx]::Vector{Any})
             end
             values[idx] = isnothing(spec.build) ? child : spec.build(child)
         elseif !isassigned(values, idx)
@@ -389,5 +389,5 @@ function _parse_schema(schema::CommandSchema, argv, program, partial::Bool = fal
     help_target isa _HelpTarget && return help_target
     partial && return _partial_result(schema, values)
     _check_required(schema, values)
-    return _finalize_full(schema, values)
+    return _finalize_full!(schema, values)
 end
